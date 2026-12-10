@@ -42,6 +42,7 @@ cvar_t* cvar_pt_dlss_split_fields = NULL;
 cvar_t* cvar_pt_dlss_bypass_denoiser = NULL;
 cvar_t* cvar_pt_dlss_field_res = NULL;
 cvar_t* cvar_pt_dlss_diff_hitdist = NULL;
+cvar_t* cvar_pt_ffx_denoiser = NULL;
 cvar_t* cvar_pt_dlss_reflected_albedo = NULL;
 cvar_t* cvar_pt_dlss_spec_motion = NULL;
 cvar_t* cvar_pt_dlss_rr_mat_yflip = NULL;
@@ -62,6 +63,37 @@ int oldCvarValue;
    -1 means NOTHING OBSERVED YET, so the first callback is startup reporting what
    the config held rather than the player flipping the switch. */
 static int dldn_last_state = -1;      // -1 unknown, 0 off, 1 on
+
+/* AMD FSR RAY REGENERATION (the D3D12 renderer: d3d12/ffx_rr.cpp, ffx_rr_prepare.comp,
+   ffx_rr_resolve.comp). The FidelityFX ML denoiser in place of A-SVGF, on any GPU the
+   SDK supports (RDNA 4). It wants what DLSS Ray Reconstruction wants - the raw, never
+   temporally filtered signal, full-resolution fields, first-bounce hit distances - so
+   it reuses that configuration whole: FFXDenoiserActive() makes DLSSBypassDenoiser()
+   and DLSSSplitFieldsEnabled() true, and RR itself, where it runs, wins.
+
+   Available only once the D3D12 renderer has loaded the SDK and found a provider
+   (FFXDenoiserSetAvailable); pt_ffx_denoiser is latched then, because the field layout
+   it implies sizes every screen image. */
+static qboolean ffx_denoiser_available;
+static qboolean ffx_denoiser_latched;
+
+static void FfxDenoiserChanged(cvar_t* self)
+{
+    Com_Printf("pt_ffx_denoiser %d: takes effect when the renderer restarts (vid_restart)\n", self->integer);
+}
+
+void FFXDenoiserSetAvailable(qboolean available)
+{
+    ffx_denoiser_available = available;
+    ffx_denoiser_latched = available && cvar_pt_ffx_denoiser && cvar_pt_ffx_denoiser->integer != 0;
+}
+
+qboolean FFXDenoiserActive(void)
+{
+    if (!ffx_denoiser_available || !ffx_denoiser_latched)
+        return qfalse;
+    return DLSSRayReconstructionActive() ? qfalse : qtrue;
+}
 
 void InitDLSSCvars() 
 {
@@ -90,6 +122,11 @@ void InitDLSSCvars()
     // Registered here rather than lazily at eval time so it exists from startup and
     // shows up in cvarlist.
     cvar_pt_dlss_diff_hitdist = Cvar_Get("pt_dlss_diff_hitdist", "1", CVAR_ARCHIVE);
+
+    // AMD FSR Ray Regeneration in the D3D12 renderer (FFXDenoiserActive below). Read when
+    // that renderer starts, since it changes the field layout and every image's size.
+    cvar_pt_ffx_denoiser = Cvar_Get("pt_ffx_denoiser", "1", CVAR_ARCHIVE);
+    cvar_pt_ffx_denoiser->changed = FfxDenoiserChanged;
 
     // Reflected albedo guide - the base colour of the surface seen IN the reflection, so
     // RR can demodulate before filtering instead of blurring the reflected texture.
@@ -158,6 +195,10 @@ qboolean DLSSSplitFieldsEnabled() {
     if (qvk.device_count > 1)
         return qfalse;
 
+    // FSR Ray Regeneration denoises field 0 as one full-resolution image, as RR does
+    if (FFXDenoiserActive())
+        return qtrue;
+
     switch (cvar_pt_dlss_split_fields->integer) {
         case 1:  return DLSSEnabled();
         case 2:  return qtrue;
@@ -201,6 +242,9 @@ qboolean DLSSRayReconstructionActive() {
 
 // True when RR should be the *only* denoiser, i.e. A-SVGF must be skipped.
 qboolean DLSSBypassDenoiser() {
+    // FSR Ray Regeneration takes the raw signal, as RR does with pt_dlss_bypass_denoiser 1
+    if (FFXDenoiserActive())
+        return qtrue;
     if (!DLSSRayReconstructionActive())
         return qfalse;
     return (cvar_pt_dlss_bypass_denoiser != NULL && cvar_pt_dlss_bypass_denoiser->integer != 0)

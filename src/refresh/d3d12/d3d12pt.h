@@ -493,6 +493,7 @@ typedef struct {
     uint64_t            light_offsets[3], light_sizes[3];   // VKPT_LIGHT_UPLOAD_REGIONS
     // vkpt_prepare_frame's reference mode and the switches vkpt reads from cvars
     bool                enable_denoiser;    // A-SVGF; else plain compositing
+    bool                ffx_denoise;        // FSR Ray Regeneration in its place (FFXDenoiserActive)
     float               num_bounce_rays;    // 0, 0.5 (half-height), 1..8
     bool                caustics;           // pt_caustics: direct lighting's variant
     bool                sharc_active;       // vkpt_frame_prep_t's: the radiance cache runs
@@ -805,6 +806,9 @@ void d3d12_frontend_dlss_record(void *ctx, ID3D12GraphicsCommandList4 *cmd);
 // stage 0 DLSS5Prepare (the feature made or remade; false: not this frame), stage 1
 // the evaluation through ngx.c (false: it failed, and DLSS 5 is off until toggled)
 bool d3d12_frontend_dlss5_record(void *ctx, ID3D12GraphicsCommandList4 *cmd, int stage);
+// passes.c's denoise callback, for a frame with `ffx_denoise`: FSR Ray Regeneration
+// over the FFX_* images that ffx_rr_prepare.comp wrote (ffx_rr.cpp)
+bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cmd);
 /* FRAME GENERATION (pt_dlss_fg), DLSSGApply's D3D12 half. */
 // R_BeginFrame, before anything else: the swapchain on the present queue and
 // fg_present.c's thread running while frame generation is wanted, back otherwise

@@ -1327,6 +1327,9 @@ VkResult vkpt_asvgf_gradient_reproject(VkCommandBuffer cmd_buf);
    R_RenderFrame_RTX so that turning a subsystem back on rebuilds the images. */
 #define SCREEN_IMG_GROUP_ASVGF_FILTER  (1u << 0)
 #define SCREEN_IMG_GROUP_ACCUM         (1u << 2)
+// AMD FSR Ray Regeneration's inputs (FFX_* in global_textures.h): the D3D12 renderer
+// with pt_ffx_denoiser and the SDK loaded (FFXDenoiserActive, DLSS.c)
+#define SCREEN_IMG_GROUP_FFX           (1u << 3)
 uint32_t vkpt_screen_image_profile(void);
 // image_is_active, for the D3D12 renderer's G-buffer (textures.c)
 bool vkpt_screen_image_active(int index, uint32_t profile);

@@ -3168,6 +3168,7 @@ bool d3d12_world_render(ID3D12GraphicsCommandList4 *cmd, const d3d12_world_frame
         .caustic_width = CAUSTIC_LAUNCH_WIDTH,
         .upscale = frame->dlss && !frame->dlss_bypass ? d3d12_frontend_dlss_record : NULL,
         .neural = frame->dlss5 ? d3d12_frontend_dlss5_record : NULL,
+        .denoise = frame->ffx_denoise ? d3d12_frontend_ffx_denoise_record : NULL,
         .heaps = heaps,
         .num_heaps = 2,
         .tile_buffer = tiles ? w.tiles : NULL,
@@ -3340,6 +3341,7 @@ bool d3d12_world_render(ID3D12GraphicsCommandList4 *cmd, const d3d12_world_frame
         .taa_image_width = frame->extents.taa_width,
         .taa_image_height = frame->extents.taa_height,
         .enable_denoiser = frame->enable_denoiser,
+        .ffx_denoise = frame->ffx_denoise,
         .reflect_refract = (int)ubo->pt_reflect_refract,    // ref_mode's: at least 4 in photo mode
         .num_bounce_rays = frame->num_bounce_rays,
         // pt_bounce_cull's path lists: in the tile buffer when the header has them

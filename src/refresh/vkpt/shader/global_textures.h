@@ -120,6 +120,13 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	IMG_DO(AUTHOR_MASK,               72, R16_UINT,            r16ui,   IMG_WIDTH,           IMG_HEIGHT     ) \
 	IMG_DO(PT_REFLECT_FLOW_TARGET,    73, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH,           IMG_HEIGHT     ) \
 	IMG_DO(PT_FLOW_FILTER,            74, R32G32_UINT,         rg32ui,  IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(FFX_DIFFUSE,               75, R16G16B16A16_SFLOAT, rgba16f, IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(FFX_SPECULAR,              76, R16G16B16A16_SFLOAT, rgba16f, IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(FFX_NORMAL,                77, R16G16B16A16_SFLOAT, rgba16f, IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(FFX_LINEAR_DEPTH,          78, R32_SFLOAT,          r32f,    IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(FFX_MOTION,                79, R16G16B16A16_SFLOAT, rgba16f, IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(FFX_DIFFUSE_ALBEDO,        80, R8G8B8A8_UNORM,      rgba8,   IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(FFX_SPECULAR_ALBEDO,       81, R8G8B8A8_UNORM,      rgba8,   IMG_WIDTH,           IMG_HEIGHT     ) \
 
 
 /* PT_PRIMARY_DIST: THE DISTANCE TO THE FIRST HIT, KEPT WHERE reflect_refract CANNOT
@@ -192,7 +199,13 @@ with this program; if not, write to the Free Software Foundation, Inc.,
    RESOLUTION FILTER): premultiplied rgb and alpha as halves, alpha's sign bit
    "the volume is in front of the pixel's effects". Field pixels, as PT_RAY_LENGTH;
    written and read only inside the flow pass's dispatches. */
-#define NUM_IMAGES_BASE     75
+/* FFX_*: AMD FSR Ray Regeneration's inputs (D3D12 renderer, pt_ffx_denoiser) - field
+   0's noisy diffuse and specular (rgb demodulated radiance, a hit distance; denoised in
+   place), and its guides: octahedral normal + roughness, view-space z, motion
+   (prevUV - curUV, z delta), sqrt-encoded diffuse and specular albedo. Written by
+   ffx_rr_prepare.comp, read back by ffx_rr_resolve.comp. 1x1 unless the denoiser runs
+   (SCREEN_IMG_GROUP_FFX). */
+#define NUM_IMAGES_BASE     82
 
 #define LIST_IMAGES_A_B \
 	IMG_DO(PT_VISBUF_PRIM_A,          NUM_IMAGES_BASE + 0,  R32G32_UINT,         rg32ui,  IMG_WIDTH_MGPU,      IMG_HEIGHT     ) \

@@ -6612,7 +6612,9 @@ evaluate_taa_settings(const reference_mode_t* ref_mode)
 	qvk.effective_aa_mode = AA_MODE_OFF;
 	qvk.extent_taa_output = qvk.extent_render;
 
-	if (!ref_mode->enable_denoiser)
+	// FSR Ray Regeneration denoises but does not anti-alias or resolve jitter: the
+	// renderer's TAA still runs after it (not in photo mode, where rr_denoiser is off)
+	if (!ref_mode->enable_denoiser && !(ref_mode->rr_denoiser && FFXDenoiserActive()))
 		return;
 
 	int flt_taa = cvar_flt_taa->integer;
@@ -6708,6 +6710,9 @@ sparse_rendering_rate(const reference_mode_t *ref_mode, const QVKUniformBuffer_t
 		reason = "";
 	// DLSS-RR fills the pixels it skips in. A-SVGF on top of it (pt_dlss_bypass_denoiser
 	// 0) would take them for noise, and photo mode accumulates every pixel.
+	// FSR Ray Regeneration has no notion of pixels left untraced
+	else if (FFXDenoiserActive() && !ref_mode->enable_accumulation)
+		reason = "not with the FSR Ray Regeneration denoiser (pt_ffx_denoiser)";
 	else if (!ref_mode->rr_denoiser || ref_mode->enable_denoiser || ref_mode->enable_accumulation)
 		reason = "needs DLSS Ray Reconstruction with pt_dlss_bypass_denoiser 1, and not in photo mode";
 	// ReSTIR GI is allowed (Remix turns sparse rendering off under it): a skipped pixel
@@ -7670,7 +7675,7 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 	// config after DLSS is switched off (the RR menu entry is hidden at pt_dlss 0), and
 	// reflect_refract.rgen reads this to randomise the reflect/refract split per pixel -
 	// which, under A-SVGF, left glass and water swimming in noise.
-	ubo->pt_dlssdn = DLSSRayReconstructionActive() ? 1 : 0;
+	ubo->pt_dlssdn = (DLSSRayReconstructionActive() || FFXDenoiserActive()) ? 1 : 0;
 	ubo->pt_num_bounce_rays = ref_mode->num_bounce_rays;
 	ubo->pt_reflect_refract = ref_mode->reflect_refract;
 

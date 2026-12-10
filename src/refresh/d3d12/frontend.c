@@ -36,6 +36,7 @@ Borrowed now:
 #include "../vkpt/precomputed_sky.h"
 #include "d3d12pt.h"
 #include "ngx.h"
+#include "ffx_rr.h"
 #include "common/cpuprof.h"     // Sys_Microseconds (vid_present_stats)
 #include "system/system.h"      // Sys_Milliseconds (NGX's start)
 
@@ -660,6 +661,79 @@ void d3d12_frontend_dlss_record(void *ctx, ID3D12GraphicsCommandList4 *cmd)
     }
 }
 
+/* AMD FSR RAY REGENERATION: passes.c's denoise callback. ffx_rr_prepare.comp has just
+   written the FFX_* images; this hands them to the SDK with the camera, as
+   DLSSDescribeEvaluation hands them to Ray Reconstruction - the same conventions:
+   Q2RTX samples at pixel + sub_pixel_jitter rather than jittering a projection, so
+   the projection's jitter is its negation; V and P go over as they are (column-major
+   column vectors are the SDK's row-major row vectors), P with a linear D3D depth row.
+   pt_ffx_mat_yflip flips P's y row, for settling the y convention by eye. */
+static cvar_t *pt_ffx_mat_yflip;
+static uint32_t ffx_frame_index;
+
+bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cmd)
+{
+    (void)ctx;
+    if (!pt_ffx_mat_yflip)
+        pt_ffx_mat_yflip = Cvar_Get("pt_ffx_mat_yflip", "0", 0);
+
+    ID3D12Resource *diffuse = d3d12_world_image(VKPT_IMG_FFX_DIFFUSE);
+    if (!diffuse)
+        return false;
+    D3D12_RESOURCE_DESC desc;
+    ID3D12Resource_GetDesc(diffuse, &desc);
+
+    const QVKUniformBuffer_t *ubo = &vkpt_refdef.uniform_buffer;
+    d3d12_ffx_rr_inputs_t in = {
+        .linear_depth = d3d12_world_image(VKPT_IMG_FFX_LINEAR_DEPTH),
+        .motion = d3d12_world_image(VKPT_IMG_FFX_MOTION),
+        .normals = d3d12_world_image(VKPT_IMG_FFX_NORMAL),
+        .diffuse_albedo = d3d12_world_image(VKPT_IMG_FFX_DIFFUSE_ALBEDO),
+        .specular_albedo = d3d12_world_image(VKPT_IMG_FFX_SPECULAR_ALBEDO),
+        .diffuse = diffuse,
+        .specular = d3d12_world_image(VKPT_IMG_FFX_SPECULAR),
+        .jitter = { -ubo->sub_pixel_jitter[0], -ubo->sub_pixel_jitter[1] },
+        // ffx_rr_prepare.comp writes 1e30 for the sky, so it passes through
+        .depth_min = 0.f,
+        .depth_max = 1e20f,
+        .width = qvk.extent_render.width,
+        .height = qvk.extent_render.height,
+        .max_width = (uint32_t)desc.Width,
+        .max_height = desc.Height,
+        .frame_index = ++ffx_frame_index,
+        .reset = vkpt_dlss_take_history_reset(!frame_prep_valid || frame_prep.render_world),
+    };
+    memcpy(in.view, *ubo->V, sizeof(in.view));
+    memcpy(in.projection, *ubo->P, sizeof(in.projection));
+    const float zn = vkpt_refdef.z_near, zf = vkpt_refdef.z_far;
+    in.projection[2] = 0.f;
+    in.projection[6] = 0.f;
+    in.projection[10] = zf / (zf - zn);
+    in.projection[14] = -zf * zn / (zf - zn);
+    if (pt_ffx_mat_yflip->integer)
+        for (int c = 0; c < 4; c++)
+            in.projection[c * 4 + 1] = -in.projection[c * 4 + 1];
+
+    // camera positions from the rigid view matrices: -R^T t
+    const float *v = *ubo->V, *vp = *ubo->V_prev;
+    for (int i = 0; i < 3; i++) {
+        const float cur = -(v[i * 4 + 0] * v[12] + v[i * 4 + 1] * v[13] + v[i * 4 + 2] * v[14]);
+        const float prev = -(vp[i * 4 + 0] * vp[12] + vp[i * 4 + 1] * vp[13] + vp[i * 4 + 2] * vp[14]);
+        in.camera_delta[i] = prev - cur;
+    }
+
+    const bool ok = d3d12_ffx_rr_dispatch((ID3D12GraphicsCommandList *)cmd, &in, d3d12_wait_idle);
+    const char *messages = d3d12_ffx_rr_take_messages();
+    if (messages)
+        Com_WPrintf("%s", messages);
+    static bool reported;
+    if (!ok && !reported) {
+        Com_WPrintf("FSR Ray Regeneration: %s (reported once)\n", d3d12_ffx_rr_status());
+        reported = true;
+    }
+    return ok;
+}
+
 bool d3d12_frontend_dlss5_record(void *ctx, ID3D12GraphicsCommandList4 *cmd, int stage)
 {
     (void)ctx;
@@ -1148,6 +1222,9 @@ void d3d12_frontend_init(void)
 
 void d3d12_frontend_shutdown(void)
 {
+    // the GPU is idle by now (R_Shutdown); a Vulkan session after this one has no SDK
+    d3d12_ffx_rr_unload();
+    FFXDenoiserSetAvailable(qfalse);
     // photo mode's free camera, as R_Shutdown_RTX does: a renderer switch from
     // inside photo mode would otherwise leave the next renderer in third person
     vkpt_freecam_reset();
@@ -1207,6 +1284,14 @@ void d3d12_frontend_world_init(void)
     DXGI_ADAPTER_DESC3 adapter;
     qvk.supports_ngx = d3d.adapter && SUCCEEDED(IDXGIAdapter4_GetDesc3(d3d.adapter, &adapter)) &&
                        adapter.VendorId == 0x10de;
+
+    // AMD FSR Ray Regeneration: the SDK's loader next to the exe and a provider for
+    // this GPU; pt_ffx_denoiser is latched now (it sets the field layout). The images
+    // follow the new layout and profile at the next frame (world.c's ensure_images).
+    const bool ffx = d3d12_ffx_rr_load((ID3D12Device *)d3d.device);
+    FFXDenoiserSetAvailable(ffx ? qtrue : qfalse);
+    Com_Printf("FSR Ray Regeneration: %s%s\n", d3d12_ffx_rr_status(),
+               ffx ? (FFXDenoiserActive() ? " - denoising (pt_ffx_denoiser 1)" : " - off (pt_ffx_denoiser 0)") : "");
     DLSSAdoptParameters(NULL);
 
     // vkpt_initialize_all's images: the UBO names the water normal map by index
@@ -1591,6 +1676,7 @@ bool d3d12_frontend_prepare_frame(refdef_t *fd, int waterLevel, d3d12_world_fram
     frame->taa_output_height = qvk.extent_taa_output.height;
     frame->num_light_regions = vkpt_light_upload_regions(frame->light_offsets, frame->light_sizes);
     frame->enable_denoiser = prep->ref_mode.enable_denoiser;
+    frame->ffx_denoise = FFXDenoiserActive() && prep->ref_mode.rr_denoiser && !prep->ref_mode.enable_accumulation;
     frame->num_bounce_rays = prep->ref_mode.num_bounce_rays;
     frame->caustics = cvar_pt_caustics->value != 0;
     frame->sharc_active = prep->sharc_active;

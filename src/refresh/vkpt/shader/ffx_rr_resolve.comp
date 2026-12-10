@@ -1,0 +1,52 @@
+/*
+AMD FSR Ray Regeneration, step 3 of 3 (see ffx_rr_prepare.comp): the denoised signals
+back where compositing.comp reads the noisy ones, so the rest of the frame - albedo
+re-modulation, throughput, transparency, the interleave, TAA, tone mapping - is the
+renderer's own and unchanged.
+
+  PT_COLOR_HF   = denoised diffuse (all of it: direct + indirect, LF folded in)
+  PT_COLOR_LF   = 0
+  PT_COLOR_SPEC = denoised specular * max(0.01, F0), the factor prepare divided out
+
+Each is undone of the scale composite_color applies (flt_scale_*), so compositing.comp's
+arithmetic gives back exactly what the denoiser produced.
+*/
+
+#version 460
+#extension GL_GOOGLE_include_directive    : enable
+#extension GL_EXT_nonuniform_qualifier    : enable
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+#define GLOBAL_UBO_DESC_SET_IDX 0
+#include "global_ubo.h"
+
+#define GLOBAL_TEXTURES_DESC_SET_IDX 1
+#include "global_textures.h"
+
+#include "utils.glsl"
+#include "brdf.glsl"
+
+void
+main()
+{
+	ivec2 ipos = ivec2(gl_GlobalInvocationID);
+	if (any(greaterThanEqual(ipos, ivec2(global_ubo.pt_field_offset, global_ubo.height))))
+		return;
+
+	vec3 diffuse  = max(imageLoad(IMG_FFX_DIFFUSE, ipos).rgb, vec3(0));
+	vec3 specular = max(imageLoad(IMG_FFX_SPECULAR, ipos).rgb, vec3(0));
+
+	vec3 base_color = texelFetch(TEX_PT_BASE_COLOR_A, ipos, 0).rgb;
+	float metallic = texelFetch(TEX_PT_METALLIC_A, ipos, 0).r;
+	vec3 albedo, base_reflectivity;
+	get_reflectivity(base_color, metallic, albedo, base_reflectivity);
+	vec3 spec_scale = max(vec3(0.01), base_reflectivity);
+
+	diffuse  *= STORAGE_SCALE_HF / max(global_ubo.flt_scale_hf, 1e-6);
+	specular *= spec_scale * STORAGE_SCALE_SPEC / max(global_ubo.flt_scale_spec, 1e-6);
+
+	imageStore(IMG_PT_COLOR_HF, ipos, uvec4(packRGBE(diffuse)));
+	imageStore(IMG_PT_COLOR_LF_SH, ipos, vec4(0));
+	imageStore(IMG_PT_COLOR_SPEC, ipos, uvec4(packRGBE(specular)));
+}

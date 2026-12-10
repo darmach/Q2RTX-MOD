@@ -45,6 +45,8 @@ const d3d12_pass_info_t d3d12_pass_info[D3D12_NUM_PASSES] = {
     [D3D12_PASS_COMPOSITING]                = { D3D12_PL_STANDARD, "compositing.comp" },
     [D3D12_PASS_INTERLEAVE]                 = { D3D12_PL_STANDARD, "checkerboard_interleave.comp" },
     [D3D12_PASS_REFLECT_FLOW]               = { D3D12_PL_STANDARD, "reflect_flow.comp" },
+    [D3D12_PASS_FFX_RR_PREPARE]             = { D3D12_PL_STANDARD, "ffx_rr_prepare.comp" },
+    [D3D12_PASS_FFX_RR_RESOLVE]             = { D3D12_PL_STANDARD, "ffx_rr_resolve.comp" },
     [D3D12_PASS_TAAU]                       = { D3D12_PL_STANDARD, "asvgf_taau.comp" },
     [D3D12_PASS_TM_HISTOGRAM]               = { D3D12_PL_STANDARD, "tone_mapping_histogram.comp" },
     [D3D12_PASS_TM_CURVE]                   = { D3D12_PL_STANDARD, "tone_mapping_curve.comp" },
@@ -1054,6 +1056,18 @@ void d3d12_record_passes(const d3d12_passes_t *p, const d3d12_passes_frame_t *f)
     if (f->enable_denoiser) {
         asvgf_filter(&r, f, f->num_bounce_rays >= 0.5f);
     } else {
+        // FSR Ray Regeneration: field 0's signals and guides out, the SDK's denoiser
+        // over them in place, the result back into the images compositing reads. If
+        // the SDK records nothing, compositing takes the noisy signal as it would.
+        if (f->ffx_denoise && p->denoise) {
+            const uint32_t gx = (f->field_width + 15) / 16, gy = (f->render_height + 15) / 16;
+            pass(&r, D3D12_PASS_FFX_RR_PREPARE, NULL, 0, gx, gy);
+            d3d12_barrier_all(p->cmd, p->enhanced_barriers);
+            const bool denoised = p->denoise(p->upscale_ctx, p->cmd);
+            after_ngx(&r);
+            if (denoised)
+                pass(&r, D3D12_PASS_FFX_RR_RESOLVE, NULL, 0, gx, gy);
+        }
         mark(&r, PROFILER_COMPOSITING, PROFILER_START);
         pass(&r, D3D12_PASS_COMPOSITING, NULL, 0, (f->slice_width + 15) / 16, (f->render_height + 15) / 16);
         mark(&r, PROFILER_COMPOSITING, PROFILER_STOP);

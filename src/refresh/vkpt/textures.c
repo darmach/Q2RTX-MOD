@@ -3128,6 +3128,11 @@ uint32_t vkpt_screen_image_profile(void)
 	if (cvar_pt_accumulation_rendering && cvar_pt_accumulation_rendering->integer > 0)
 		profile |= SCREEN_IMG_GROUP_ACCUM;
 
+	/* Fixed for a renderer session: FFXDenoiserActive latches pt_ffx_denoiser when the
+	   D3D12 renderer finds the SDK, so this changes only across a restart. */
+	if (FFXDenoiserActive())
+		profile |= SCREEN_IMG_GROUP_FFX;
+
 	return profile;
 }
 
@@ -3185,6 +3190,16 @@ static bool image_is_active(int index, uint32_t profile)
 	/* Only asvgf_taau.comp's temporal_blend_factor > 0 branch, i.e. photo mode. */
 	case VKPT_IMG_HQ_COLOR_INTERLEAVED:
 		return (profile & SCREEN_IMG_GROUP_ACCUM) != 0;
+
+	/* ffx_rr_prepare.comp / ffx_rr_resolve.comp and the SDK, D3D12 only. */
+	case VKPT_IMG_FFX_DIFFUSE:
+	case VKPT_IMG_FFX_SPECULAR:
+	case VKPT_IMG_FFX_NORMAL:
+	case VKPT_IMG_FFX_LINEAR_DEPTH:
+	case VKPT_IMG_FFX_MOTION:
+	case VKPT_IMG_FFX_DIFFUSE_ALBEDO:
+	case VKPT_IMG_FFX_SPECULAR_ALBEDO:
+		return (profile & SCREEN_IMG_GROUP_FFX) != 0;
 
 	default:
 		return true;

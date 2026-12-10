@@ -84,6 +84,8 @@ typedef enum {
     D3D12_PASS_FLOW_LIGHTS,                 // flow_lights.comp: the glow round each light slot, for the host
     D3D12_PASS_FLOW_AMBIENT,                // flow_ambient.comp: the world's light on the smoke (flow env layout)
     D3D12_PASS_REFLECT_FLOW,                // reflect_flow.comp: pt_dlss_reflect_flow, right after the interleave
+    D3D12_PASS_FFX_RR_PREPARE,              // ffx_rr_prepare.comp: FSR Ray Regeneration's inputs (ffx_denoise)
+    D3D12_PASS_FFX_RR_RESOLVE,              // ffx_rr_resolve.comp: its output back where compositing reads
     D3D12_NUM_PASSES
 } d3d12_pass_t;
 
@@ -188,6 +190,10 @@ typedef struct {
     // feature if it must (false: DLSS 5 does not run this frame), stage 1 records the
     // evaluation (false: it failed - no resolve). Each is followed as the upscale is.
     bool                        (*neural)(void *ctx, ID3D12GraphicsCommandList4 *cmd, int stage);
+    // FSR Ray Regeneration (the frame's `ffx_denoise`; frontend.c's), with upscale_ctx:
+    // records the FidelityFX denoiser over the FFX_* images (false: nothing recorded -
+    // the noisy signal is composited as is). Followed as the upscale is.
+    bool                        (*denoise)(void *ctx, ID3D12GraphicsCommandList4 *cmd);
     ID3D12DescriptorHeap *const *heaps;
     uint32_t                    num_heaps;
     // TILE COMPACTION (pt_tile_compaction; tile_buffer NULL = every bounce over the whole
@@ -237,6 +243,7 @@ typedef struct {
     uint32_t    taa_output_width, taa_output_height;
     uint32_t    taa_image_width, taa_image_height;
     bool        enable_denoiser;    // reference mode: A-SVGF, else plain compositing
+    bool        ffx_denoise;        // FSR Ray Regeneration before compositing (FFXDenoiserActive, not photo mode)
     int         reflect_refract;    // the UBO's pt_reflect_refract: reflection / refraction bounces
     float       num_bounce_rays;    // 0, 0.5 (half height), 1..8
     bool        paths;              // pt_bounce_cull: the later bounces walk the path lists (needs tile_buffer)
