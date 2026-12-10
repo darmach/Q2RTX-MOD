@@ -1581,6 +1581,31 @@ bool d3d12_frontend_prepare_frame(refdef_t *fd, int waterLevel, d3d12_world_fram
     qvk.extent_unscaled.height = (uint32_t)d3d.height;
     qvk.frame_counter = d3d.frame_counter;
     qvk.current_frame_index = d3d.frame_index;
+    // OVER THE VIDEO MEMORY BUDGET: Windows gives the game a budget that shrinks when
+    // other programs take the card's memory, and past it moves the game's memory to
+    // system RAM - a frame rate that falls to single digits and stays there. Checked
+    // twice a second; said when it starts, and when it is over, into the log.
+    {
+        static uint64_t next_check_ms;
+        static bool over;
+        const uint64_t now_ms = Sys_Milliseconds();
+        if (now_ms >= next_check_ms) {
+            next_check_ms = now_ms + 500;
+            uint64_t budget = 0;
+            const uint64_t used = d3d12_vram_usage(&budget);
+            const bool now_over = used && budget && used > budget;
+            if (now_over != over) {
+                if (now_over)
+                    Com_WPrintf("Video memory OVER budget: %.2f of %.2f GB (other programs took the rest) - "
+                                "Windows pages to system RAM, expect a collapse in frame rate; pt_dlss 3 or lower "
+                                "renders smaller and needs less\n", used / 1073741824.0, budget / 1073741824.0);
+                else
+                    Com_Printf("Video memory back within budget: %.2f of %.2f GB\n", used / 1073741824.0,
+                               budget / 1073741824.0);
+                over = now_over;
+            }
+        }
+    }
     // NGX's lines from other threads (its background start), printed here
     ngx_log_flush();
     // NGX for the first frame that wants DLSS - started in the background at R_Init
