@@ -102,8 +102,9 @@ main()
 
 	vec3 normal = decode_normal(texelFetch(TEX_PT_NORMAL_A, ipos, 0).x);
 
-	imageStore(IMG_FFX_DIFFUSE, ipos, vec4(diffuse, hit_diffuse));
-	imageStore(IMG_FFX_SPECULAR, ipos, vec4(specular, hit_specular));
+	// pt_ffx_scale: a diagnostic range factor, undone in ffx_rr_resolve.comp
+	imageStore(IMG_FFX_DIFFUSE, ipos, vec4(diffuse * global_ubo.pt_ffx_scale, hit_diffuse));
+	imageStore(IMG_FFX_SPECULAR, ipos, vec4(specular * global_ubo.pt_ffx_scale, hit_specular));
 	imageStore(IMG_FFX_LINEAR_DEPTH, ipos, vec4(view_z));
 	imageStore(IMG_FFX_MOTION, ipos, vec4(motion.xy, motion.z * cos_axis, 0));
 	// material type 0 everywhere, as the guide says to start (5.4)

@@ -675,7 +675,9 @@ bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cm
 {
     (void)ctx;
     if (!pt_ffx_mat_yflip)
-        pt_ffx_mat_yflip = Cvar_Get("pt_ffx_mat_yflip", "0", 0);
+        // 1: matrix.c's projection negates y for Vulkan's y-down clip space (matrix[5]);
+        // the SDK is D3D's, y up - so the y row is negated back. 0 only for an A/B.
+        pt_ffx_mat_yflip = Cvar_Get("pt_ffx_mat_yflip", "1", 0);
 
     ID3D12Resource *diffuse = d3d12_world_image(VKPT_IMG_FFX_DIFFUSE);
     if (!diffuse)
@@ -698,7 +700,8 @@ bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cm
         .depth_max = 1e20f,
         .width = qvk.extent_render.width,
         .height = qvk.extent_render.height,
-        .max_width = (uint32_t)desc.Width,
+        // the screen images hold both fields side by side: one field's width
+        .max_width = (uint32_t)desc.Width / 2,
         .max_height = desc.Height,
         .frame_index = ++ffx_frame_index,
         .reset = vkpt_dlss_take_history_reset(!frame_prep_valid || frame_prep.render_world),
@@ -722,6 +725,10 @@ bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cm
         in.camera_delta[i] = prev - cur;
     }
 
+    // pt_ffx_bypass 1: no denoiser, the signals straight through prepare and resolve (a
+    // check that the round trip loses nothing)
+    if (Cvar_VariableInteger("pt_ffx_bypass"))
+        return true;
     const bool ok = d3d12_ffx_rr_dispatch((ID3D12GraphicsCommandList *)cmd, &in, d3d12_wait_idle);
     const char *messages = d3d12_ffx_rr_take_messages();
     if (messages)

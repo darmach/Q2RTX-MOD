@@ -39,6 +39,7 @@ typedef struct d3d12_ffx_rr_inputs_s {
     float           depth_min, depth_max;   // |linear depth| outside this passes through
     uint32_t        width, height;      // render size this frame
     uint32_t        max_width, max_height;  // the images' size: the context is made for this
+    int             field;              // 0 the reflection layer, 1 the refraction layer: a context each
     uint32_t        frame_index;
     bool            reset;              // history invalid (map load, teleport, camera cut)
 } d3d12_ffx_rr_inputs_t;

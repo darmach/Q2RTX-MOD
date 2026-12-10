@@ -7558,6 +7558,13 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 	if (ref_mode->enable_denoiser && !DLSSRayReconstructionActive())
 		ubo->pt_restir = 0.f;
 
+	// FSR Ray Regeneration asks for white noise (its denoising.md, 5.1.3): the blue-noise
+	// texture repeats every BLUE_NOISE_RES pixels and its layers in a fixed order, the
+	// correlation it says it cannot take apart from the signal. pt_rr_white_noise
+	// (get_rng) is the hashed generator written for DLSS-RR's same rule.
+	if (ref_mode->rr_denoiser && FFXDenoiserActive())
+		ubo->pt_rr_white_noise = 1.f;
+
 	qboolean dlss_enabled = DLSSEnabled();
 
 	if (!ref_mode->enable_denoiser)

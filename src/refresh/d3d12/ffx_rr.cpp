@@ -31,9 +31,13 @@ ID3D12Device    *device;
 bool            available;
 char            status[160] = "not loaded";
 
-ffxContext      context;
-uint32_t        context_width, context_height;
-bool            context_failed;     // creation failed at this size: do not retry every frame
+// one context per path-tracer field, each with its own history: 0 the reflection layer
+// (the whole frame), 1 the refraction layer behind glass and water
+struct field_context {
+    ffxContext  context;
+    uint32_t    width, height;
+    bool        failed;             // creation failed at this size: do not retry every frame
+} fields[2];
 
 // the SDK's messages, handed to the game's console by d3d12_ffx_rr_take_messages
 char            messages[2048];
@@ -41,6 +45,19 @@ size_t          messages_len;
 char            messages_out[2048];
 CRITICAL_SECTION messages_lock;
 bool            messages_lock_made;
+
+void note(const char *line)
+{
+    if (!messages_lock_made)
+        return;
+    EnterCriticalSection(&messages_lock);
+    const size_t n = strlen(line);
+    if (messages_len + n < sizeof(messages)) {
+        memcpy(messages + messages_len, line, n + 1);
+        messages_len += n;
+    }
+    LeaveCriticalSection(&messages_lock);
+}
 
 void on_message(uint32_t type, const wchar_t *message)
 {
@@ -72,8 +89,9 @@ void copy_matrix(FfxApiMatrix4x4 *out, const float m[16])
     memcpy(out, m, sizeof(*out));
 }
 
-bool make_context(uint32_t width, uint32_t height)
+bool make_context(field_context &f, int field, uint32_t width, uint32_t height)
 {
+    ffxContext &context = f.context;
     ffxCreateBackendDX12Desc backend = {};
     backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
     backend.device = device;
@@ -94,11 +112,38 @@ bool make_context(uint32_t width, uint32_t height)
     const ffxReturnCode_t r = fn.CreateContext(&context, &desc.header, NULL);
     if (r != FFX_API_RETURN_OK) {
         context = NULL;
-        snprintf(status, sizeof(status), "context creation failed (%u) at %ux%u", (unsigned)r, width, height);
+        snprintf(status, sizeof(status), "context creation failed (%u) at %ux%u, field %d", (unsigned)r, width, height, field);
         return false;
     }
-    context_width = width;
-    context_height = height;
+    f.width = width;
+    f.height = height;
+
+    // the tunables' defaults, into the console once per context (FfxApiConfigureDenoiserKey)
+    static const struct { uint64_t key; const char *name; } keys[] = {
+        { FFX_API_CONFIGURE_DENOISER_KEY_CROSS_BILATERAL_NORMAL_STRENGTH, "normal strength" },
+        { FFX_API_CONFIGURE_DENOISER_KEY_STABILITY_BIAS, "stability bias" },
+        { FFX_API_CONFIGURE_DENOISER_KEY_MAX_RADIANCE, "max radiance" },
+        { FFX_API_CONFIGURE_DENOISER_KEY_RADIANCE_CLIP_STD_K, "radiance clip k" },
+        { FFX_API_CONFIGURE_DENOISER_KEY_GAUSSIAN_KERNEL_RELAXATION, "kernel relaxation" },
+        { FFX_API_CONFIGURE_DENOISER_KEY_DISOCCLUSION_THRESHOLD, "disocclusion threshold" },
+    };
+    char line[512];
+    int len = snprintf(line, sizeof(line), "FSR Ray Regeneration: field %d context %ux%u; defaults:", field, width, height);
+    for (const auto &k : keys) {
+        float value = 0.f;
+        ffxQueryDescDenoiserGetDefaultKeyValue q = {};
+        q.header.type = FFX_API_QUERY_DESC_TYPE_DENOISER_GET_DEFAULT_KEYVALUE;
+        q.key = k.key;
+        q.count = 1;
+        q.data = &value;
+        if (len > 0 && len < (int)sizeof(line))
+            len += (fn.Query(&context, &q.header) == FFX_API_RETURN_OK)
+                ? snprintf(line + len, sizeof(line) - len, " %s %g,", k.name, value)
+                : snprintf(line + len, sizeof(line) - len, " %s ?,", k.name);
+    }
+    if (len > 0 && len < (int)sizeof(line) - 1)
+        snprintf(line + len, sizeof(line) - len, "\n");
+    note(line);
     return true;
 }
 
@@ -187,21 +232,24 @@ extern "C" bool d3d12_ffx_rr_dispatch(ID3D12GraphicsCommandList *cmd, const d3d1
     if (!available || !in->width || !in->height)
         return false;
 
-    if (context && (context_width != in->max_width || context_height != in->max_height)) {
+    if (in->field < 0 || in->field > 1)
+        return false;
+    field_context &f = fields[in->field];
+    if (f.context && (f.width != in->max_width || f.height != in->max_height)) {
         if (wait_idle)
             wait_idle();
         d3d12_ffx_rr_destroy_context();
     }
-    if (!context) {
-        if (context_failed && context_width == in->max_width && context_height == in->max_height)
+    if (!f.context) {
+        if (f.failed && f.width == in->max_width && f.height == in->max_height)
             return false;
-        if (!make_context(in->max_width, in->max_height)) {
-            context_failed = true;
-            context_width = in->max_width;
-            context_height = in->max_height;
+        if (!make_context(f, in->field, in->max_width, in->max_height)) {
+            f.failed = true;
+            f.width = in->max_width;
+            f.height = in->max_height;
             return false;
         }
-        context_failed = false;
+        f.failed = false;
     }
 
     ffxDispatchDescDenoiserIndirectSpecular specular = {};
@@ -242,7 +290,7 @@ extern "C" bool d3d12_ffx_rr_dispatch(ID3D12GraphicsCommandList *cmd, const d3d1
     d.frameIndex = in->frame_index;
     d.flags = in->reset ? FFX_DENOISER_DISPATCH_RESET : 0;
 
-    const ffxReturnCode_t r = fn.Dispatch(&context, &d.header);
+    const ffxReturnCode_t r = fn.Dispatch(&f.context, &d.header);
     if (r != FFX_API_RETURN_OK) {
         snprintf(status, sizeof(status), "dispatch failed (%u)", (unsigned)r);
         return false;
@@ -268,12 +316,14 @@ extern "C" const char *d3d12_ffx_rr_take_messages(void)
 
 extern "C" void d3d12_ffx_rr_destroy_context(void)
 {
-    if (context) {
-        fn.DestroyContext(&context, NULL);
-        context = NULL;
+    for (field_context &f : fields) {
+        if (f.context) {
+            fn.DestroyContext(&f.context, NULL);
+            f.context = NULL;
+        }
+        f.width = f.height = 0;
+        f.failed = false;
     }
-    context_width = context_height = 0;
-    context_failed = false;
 }
 
 extern "C" void d3d12_ffx_rr_unload(void)
