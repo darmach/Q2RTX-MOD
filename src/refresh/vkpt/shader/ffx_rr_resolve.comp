@@ -18,6 +18,11 @@ arithmetic gives back exactly what the denoiser produced.
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
+// the field: 0 the reflection layer at x, 1 the refraction layer at x + pt_field_offset
+layout(push_constant, std140) uniform FfxField {
+	uint field;
+} push;
+
 #define GLOBAL_UBO_DESC_SET_IDX 0
 #include "global_ubo.h"
 
@@ -30,12 +35,13 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 void
 main()
 {
-	ivec2 ipos = ivec2(gl_GlobalInvocationID);
-	if (any(greaterThanEqual(ipos, ivec2(global_ubo.pt_field_offset, global_ubo.height))))
+	ivec2 out_pos = ivec2(gl_GlobalInvocationID);
+	if (any(greaterThanEqual(out_pos, ivec2(global_ubo.pt_field_offset, global_ubo.height))))
 		return;
+	ivec2 ipos = out_pos + ivec2(push.field != 0 ? global_ubo.pt_field_offset : 0, 0);
 
-	vec3 diffuse  = max(imageLoad(IMG_FFX_DIFFUSE, ipos).rgb, vec3(0));
-	vec3 specular = max(imageLoad(IMG_FFX_SPECULAR, ipos).rgb, vec3(0));
+	vec3 diffuse  = max(imageLoad(IMG_FFX_DIFFUSE, out_pos).rgb, vec3(0));
+	vec3 specular = max(imageLoad(IMG_FFX_SPECULAR, out_pos).rgb, vec3(0));
 
 	vec3 base_color = texelFetch(TEX_PT_BASE_COLOR_A, ipos, 0).rgb;
 	float metallic = texelFetch(TEX_PT_METALLIC_A, ipos, 0).r;

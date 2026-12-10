@@ -1063,12 +1063,18 @@ void d3d12_record_passes(const d3d12_passes_t *p, const d3d12_passes_frame_t *f)
             const uint32_t gx = (f->field_width + 15) / 16, gy = (f->render_height + 15) / 16;
             // timed as ASVGF_TEMPORAL, the row A-SVGF leaves empty here (profiler_dump)
             mark(&r, PROFILER_ASVGF_TEMPORAL, PROFILER_START);
-            pass(&r, D3D12_PASS_FFX_RR_PREPARE, NULL, 0, gx, gy);
-            d3d12_barrier_all(p->cmd, p->enhanced_barriers);
-            const bool denoised = p->denoise(p->upscale_ctx, p->cmd);
-            after_ngx(&r);
-            if (denoised)
-                pass(&r, D3D12_PASS_FFX_RR_RESOLVE, NULL, 0, gx, gy);
+            // field 0, the reflection layer (the whole frame), then field 1, the refraction
+            // layer behind glass and water - a context and a history each, the same FFX_*
+            // images in turn (pass() puts a barrier after every dispatch). Field 1 only under
+            // full-resolution fields, where it is a whole layer of its own.
+            const uint32_t num_fields = f->ffx_two_fields ? 2 : 1;
+            for (uint32_t field = 0; field < num_fields; field++) {
+                pass(&r, D3D12_PASS_FFX_RR_PREPARE, &field, sizeof(field), gx, gy);
+                const bool denoised = p->denoise(p->upscale_ctx, p->cmd, (int)field);
+                after_ngx(&r);
+                if (denoised)
+                    pass(&r, D3D12_PASS_FFX_RR_RESOLVE, &field, sizeof(field), gx, gy);
+            }
             mark(&r, PROFILER_ASVGF_TEMPORAL, PROFILER_STOP);
         }
         mark(&r, PROFILER_COMPOSITING, PROFILER_START);

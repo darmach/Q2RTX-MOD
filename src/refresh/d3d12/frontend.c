@@ -669,9 +669,10 @@ void d3d12_frontend_dlss_record(void *ctx, ID3D12GraphicsCommandList4 *cmd)
    column vectors are the SDK's row-major row vectors), P with a linear D3D depth row.
    pt_ffx_mat_yflip flips P's y row, for settling the y convention by eye. */
 static cvar_t *pt_ffx_mat_yflip;
+static bool ffx_reset;     // this frame's history reset, for both fields
 static uint32_t ffx_frame_index;
 
-bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cmd)
+bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cmd, int field)
 {
     (void)ctx;
     if (!pt_ffx_mat_yflip)
@@ -703,8 +704,11 @@ bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cm
         // the screen images hold both fields side by side: one field's width
         .max_width = (uint32_t)desc.Width / 2,
         .max_height = desc.Height,
-        .frame_index = ++ffx_frame_index,
-        .reset = vkpt_dlss_take_history_reset(!frame_prep_valid || frame_prep.render_world),
+        .field = field,
+        // one count per frame, both fields' contexts seeing consecutive frames
+        .frame_index = field ? ffx_frame_index : ++ffx_frame_index,
+        // taken once a frame (it clears the request): field 1 reuses field 0's answer
+        .reset = field ? ffx_reset : (ffx_reset = vkpt_dlss_take_history_reset(!frame_prep_valid || frame_prep.render_world)),
     };
     memcpy(in.view, *ubo->V, sizeof(in.view));
     memcpy(in.projection, *ubo->P, sizeof(in.projection));
@@ -1684,6 +1688,9 @@ bool d3d12_frontend_prepare_frame(refdef_t *fd, int waterLevel, d3d12_world_fram
     frame->num_light_regions = vkpt_light_upload_regions(frame->light_offsets, frame->light_sizes);
     frame->enable_denoiser = prep->ref_mode.enable_denoiser;
     frame->ffx_denoise = FFXDenoiserActive() && prep->ref_mode.rr_denoiser && !prep->ref_mode.enable_accumulation;
+    // pt_ffx_field1 0: the refraction layer (glass, water) left noisy, for an A/B. Live.
+    frame->ffx_two_fields = frame->ffx_denoise && DLSSSplitFieldsEnabled()
+        && Cvar_Get("pt_ffx_field1", "1", CVAR_ARCHIVE)->integer != 0;
     frame->num_bounce_rays = prep->ref_mode.num_bounce_rays;
     frame->caustics = cvar_pt_caustics->value != 0;
     frame->sharc_active = prep->sharc_active;

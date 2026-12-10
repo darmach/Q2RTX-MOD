@@ -193,7 +193,7 @@ typedef struct {
     // FSR Ray Regeneration (the frame's `ffx_denoise`; frontend.c's), with upscale_ctx:
     // records the FidelityFX denoiser over the FFX_* images (false: nothing recorded -
     // the noisy signal is composited as is). Followed as the upscale is.
-    bool                        (*denoise)(void *ctx, ID3D12GraphicsCommandList4 *cmd);
+    bool                        (*denoise)(void *ctx, ID3D12GraphicsCommandList4 *cmd, int field);
     ID3D12DescriptorHeap *const *heaps;
     uint32_t                    num_heaps;
     // TILE COMPACTION (pt_tile_compaction; tile_buffer NULL = every bounce over the whole
@@ -244,6 +244,7 @@ typedef struct {
     uint32_t    taa_image_width, taa_image_height;
     bool        enable_denoiser;    // reference mode: A-SVGF, else plain compositing
     bool        ffx_denoise;        // FSR Ray Regeneration before compositing (FFXDenoiserActive, not photo mode)
+    bool        ffx_two_fields;     // ...over field 1 as well (full-resolution fields, pt_ffx_field1)
     int         reflect_refract;    // the UBO's pt_reflect_refract: reflection / refraction bounces
     float       num_bounce_rays;    // 0, 0.5 (half height), 1..8
     bool        paths;              // pt_bounce_cull: the later bounces walk the path lists (needs tile_buffer)

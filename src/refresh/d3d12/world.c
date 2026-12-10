@@ -3342,6 +3342,7 @@ bool d3d12_world_render(ID3D12GraphicsCommandList4 *cmd, const d3d12_world_frame
         .taa_image_height = frame->extents.taa_height,
         .enable_denoiser = frame->enable_denoiser,
         .ffx_denoise = frame->ffx_denoise,
+        .ffx_two_fields = frame->ffx_two_fields,
         .reflect_refract = (int)ubo->pt_reflect_refract,    // ref_mode's: at least 4 in photo mode
         .num_bounce_rays = frame->num_bounce_rays,
         // pt_bounce_cull's path lists: in the tile buffer when the header has them

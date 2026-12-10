@@ -27,6 +27,11 @@ writes them back where compositing.comp reads.
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
+// the field: 0 the reflection layer at x, 1 the refraction layer at x + pt_field_offset
+layout(push_constant, std140) uniform FfxField {
+	uint field;
+} push;
+
 #define GLOBAL_UBO_DESC_SET_IDX 0
 #include "global_ubo.h"
 
@@ -54,10 +59,11 @@ vec3 finite_nonneg(vec3 v)
 void
 main()
 {
-	ivec2 ipos = ivec2(gl_GlobalInvocationID);
-	// field 0 only: under full-resolution fields that is every pixel of the frame
-	if (any(greaterThanEqual(ipos, ivec2(global_ubo.pt_field_offset, global_ubo.height))))
+	ivec2 out_pos = ivec2(gl_GlobalInvocationID);
+	// one field's layer: under full-resolution fields each is every pixel of the frame
+	if (any(greaterThanEqual(out_pos, ivec2(global_ubo.pt_field_offset, global_ubo.height))))
 		return;
+	ivec2 ipos = out_pos + ivec2(push.field != 0 ? global_ubo.pt_field_offset : 0, 0);
 
 	vec3 low_freq  = texelFetch(TEX_PT_COLOR_LF_SH, ipos, 0).rgb / STORAGE_SCALE_LF;
 	vec3 high_freq = unpackRGBE(texelFetch(TEX_PT_COLOR_HF, ipos, 0).x) / STORAGE_SCALE_HF;
@@ -87,7 +93,7 @@ main()
 	// and the motion vectors use. The denoiser wants view-space z: scale by the cosine
 	// between this pixel's primary ray and the view axis, which keeps a mirror's virtual
 	// image at its virtual depth.
-	vec2 uv = (vec2(ipos) + 0.5) / vec2(global_ubo.pt_field_offset, global_ubo.height);
+	vec2 uv = (vec2(out_pos) + 0.5) / vec2(global_ubo.pt_field_offset, global_ubo.height);
 	vec4 view_dir = global_ubo.invP * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
 	vec3 dir = view_dir.xyz / max(abs(view_dir.w), 1e-6);
 	float cos_axis = clamp(abs(dir.z) / max(length(dir), 1e-6), 0.05, 1.0);
@@ -99,16 +105,21 @@ main()
 	// passes it through (frontend.c gives [0, 1e20])
 	if (distance >= PRIMARY_RAY_T_MAX * 0.999)
 		view_z = 1e30;
+	// Field 1 is traced only where the pixel splits (glass, water - checkerboard_interleave
+	// reads it nowhere else): elsewhere it holds nothing, so pass it through too rather
+	// than let the denoiser blur its zeros into the edges of the glass.
+	if (push.field != 0 && bitCount(int(texelFetch(TEX_PT_VIEW_DIRECTION, out_pos, 0).w) & CHECKERBOARD_FLAG_FIELD_MASK) <= 1)
+		view_z = 1e30;
 
 	vec3 normal = decode_normal(texelFetch(TEX_PT_NORMAL_A, ipos, 0).x);
 
 	// pt_ffx_scale: a diagnostic range factor, undone in ffx_rr_resolve.comp
-	imageStore(IMG_FFX_DIFFUSE, ipos, vec4(diffuse * global_ubo.pt_ffx_scale, hit_diffuse));
-	imageStore(IMG_FFX_SPECULAR, ipos, vec4(specular * global_ubo.pt_ffx_scale, hit_specular));
-	imageStore(IMG_FFX_LINEAR_DEPTH, ipos, vec4(view_z));
-	imageStore(IMG_FFX_MOTION, ipos, vec4(motion.xy, motion.z * cos_axis, 0));
+	imageStore(IMG_FFX_DIFFUSE, out_pos, vec4(diffuse * global_ubo.pt_ffx_scale, hit_diffuse));
+	imageStore(IMG_FFX_SPECULAR, out_pos, vec4(specular * global_ubo.pt_ffx_scale, hit_specular));
+	imageStore(IMG_FFX_LINEAR_DEPTH, out_pos, vec4(view_z));
+	imageStore(IMG_FFX_MOTION, out_pos, vec4(motion.xy, motion.z * cos_axis, 0));
 	// material type 0 everywhere, as the guide says to start (5.4)
-	imageStore(IMG_FFX_NORMAL, ipos, vec4(normal_to_octahedron_uv(normal), metal_rough.y, 0));
-	imageStore(IMG_FFX_DIFFUSE_ALBEDO, ipos, vec4(sqrt(clamp(albedo, vec3(0), vec3(1))), 1));
-	imageStore(IMG_FFX_SPECULAR_ALBEDO, ipos, vec4(sqrt(min(spec_scale, vec3(1))), 1));
+	imageStore(IMG_FFX_NORMAL, out_pos, vec4(normal_to_octahedron_uv(normal), metal_rough.y, 0));
+	imageStore(IMG_FFX_DIFFUSE_ALBEDO, out_pos, vec4(sqrt(clamp(albedo, vec3(0), vec3(1))), 1));
+	imageStore(IMG_FFX_SPECULAR_ALBEDO, out_pos, vec4(sqrt(min(spec_scale, vec3(1))), 1));
 }
