@@ -137,6 +137,8 @@ qboolean DLSSBypassDenoiser();
 // AMD FSR Ray Regeneration (the D3D12 renderer's d3d12/ffx_rr.cpp): the denoiser in
 // place of A-SVGF, set up as DLSS Ray Reconstruction is (DLSS.c)
 qboolean FFXDenoiserActive(void);
+qboolean FSRUpscalerActive(void);
+void FSRUpscalerSetAvailable(qboolean available);
 void FFXDenoiserSetAvailable(qboolean available);
 int DLSSMode();
 int DLSSModeDenoise();

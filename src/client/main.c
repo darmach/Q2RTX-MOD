@@ -3376,6 +3376,18 @@ void CL_Activate(active_t active)
 {
     if (cls.active != active) {
         Com_DDDPrintf("%s: %u\n", __func__, active);
+        // Into the log, with the video memory then: alt-tabbing out and back is where a
+        // frame rate that stays at the minimized 10 fps (CL_UpdateFrameTimes), or memory
+        // Windows paged out while the desktop had the card, shows up.
+        {
+            static const char *const names[] = { "minimized (10 fps)", "restored, not focused (60 fps)", "focused" };
+            uint64_t budget = 0, used = com_vram_usage ? com_vram_usage(&budget) : 0;
+            if (used)
+                Com_Printf("Window: %s; video memory %.2f of %.2f GB budget\n", names[active < 3 ? active : 2],
+                           used / 1073741824.0, budget / 1073741824.0);
+            else
+                Com_Printf("Window: %s\n", names[active < 3 ? active : 2]);
+        }
         cls.active = active;
         cls.disable_screen = 0;
         Key_ClearStates();

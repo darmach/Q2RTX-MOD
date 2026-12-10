@@ -43,6 +43,7 @@ cvar_t* cvar_pt_dlss_bypass_denoiser = NULL;
 cvar_t* cvar_pt_dlss_field_res = NULL;
 cvar_t* cvar_pt_dlss_diff_hitdist = NULL;
 cvar_t* cvar_pt_ffx_denoiser = NULL;
+cvar_t* cvar_pt_fsr = NULL;
 cvar_t* cvar_pt_dlss_reflected_albedo = NULL;
 cvar_t* cvar_pt_dlss_spec_motion = NULL;
 cvar_t* cvar_pt_dlss_rr_mat_yflip = NULL;
@@ -88,6 +89,26 @@ void FFXDenoiserSetAvailable(qboolean available)
     ffx_denoiser_latched = available && cvar_pt_ffx_denoiser && cvar_pt_ffx_denoiser->integer != 0;
 }
 
+/* AMD FSR UPSCALING (the D3D12 renderer: d3d12/ffx_rr.cpp's d3d12_ffx_upscale_*). Where NGX
+   is not there (an AMD or Intel GPU) FSR takes DLSS Super Resolution's place: pt_dlss
+   picks the mode as it does for DLSS (4/5 native AA, 3 quality, 2 balanced, 1
+   performance, -1 ultra performance) and everything DLSS SR sets up - the render scale,
+   the jitter, the guides, DLSS_OUTPUT and the post chain at the output size - runs
+   for it. pt_fsr 0 keeps the renderer's own TAAU. The upscaler is called through the
+   FidelityFX API, which is what AMDLSS5 and OptiScaler hook. */
+static qboolean fsr_upscaler_available;
+
+void FSRUpscalerSetAvailable(qboolean available)
+{
+    fsr_upscaler_available = available;
+}
+
+qboolean FSRUpscalerActive(void)
+{
+    return fsr_upscaler_available && !qvk.supports_ngx && cvar_pt_fsr && cvar_pt_fsr->integer != 0
+        && cvar_pt_dlss && cvar_pt_dlss->integer != 0 ? qtrue : qfalse;
+}
+
 qboolean FFXDenoiserActive(void)
 {
     if (!ffx_denoiser_available || !ffx_denoiser_latched)
@@ -127,6 +148,9 @@ void InitDLSSCvars()
     // that renderer starts, since it changes the field layout and every image's size.
     cvar_pt_ffx_denoiser = Cvar_Get("pt_ffx_denoiser", "1", CVAR_ARCHIVE);
     cvar_pt_ffx_denoiser->changed = FfxDenoiserChanged;
+
+    // FSR in DLSS Super Resolution's place where NGX is missing (FSRUpscalerActive above)
+    cvar_pt_fsr = Cvar_Get("pt_fsr", "1", CVAR_ARCHIVE);
 
     // Reflected albedo guide - the base colour of the surface seen IN the reflection, so
     // RR can demodulate before filtering instead of blurring the reflected texture.
@@ -278,7 +302,8 @@ qboolean DLSSEnabled() {
     /* Not an NVIDIA device (no NVX extensions): NGX cannot initialise, and DLSSApply
        treats a missing NGX as fatal, so a pt_dlss left over in a config must not reach it. */
     if (!qvk.supports_ngx) {
-        return qfalse;
+        // FSR's turn (FSRUpscalerActive): the D3D12 renderer found the upscaler
+        return FSRUpscalerActive();
     }
     if (dlssRuntimeFailed) {
         return qfalse;

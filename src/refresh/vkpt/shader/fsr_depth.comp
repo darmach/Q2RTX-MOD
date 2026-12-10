@@ -1,0 +1,38 @@
+/*
+AMD FSR upscaling (the D3D12 renderer, frame->fsr - see d3d12/frontend.c's
+d3d12_frontend_fsr_record): the depth FSR takes. DLSS_DEPTH holds linear view-space z
+(checkerboard_interleave.comp, what DLSS is created for); FSR wants a device depth.
+Written as an inverted depth with an infinite far plane - near / z, 1 at the near plane
+falling towards 0 - which is FFX_UPSCALE_ENABLE_DEPTH_INVERTED | _INFINITE and keeps
+precision where the scene is. The sky (PRIMARY_RAY_T_MAX) lands near 0, the far end.
+*/
+
+#version 460
+#extension GL_GOOGLE_include_directive    : enable
+#extension GL_EXT_nonuniform_qualifier    : enable
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// the render size and the near plane (frontend.c's fsr_depth push)
+layout(push_constant, std140) uniform FsrDepth {
+	uint width;
+	uint height;
+	float z_near;
+} push;
+
+#define GLOBAL_UBO_DESC_SET_IDX 0
+#include "global_ubo.h"
+
+#define GLOBAL_TEXTURES_DESC_SET_IDX 1
+#include "global_textures.h"
+
+void
+main()
+{
+	ivec2 ipos = ivec2(gl_GlobalInvocationID);
+	if (any(greaterThanEqual(ipos, ivec2(push.width, push.height))))
+		return;
+	float z = abs(imageLoad(IMG_DLSS_DEPTH, ipos).x);
+	float near = max(push.z_near, 1e-4);
+	imageStore(IMG_FSR_DEPTH, ipos, vec4(near / max(z, near)));
+}

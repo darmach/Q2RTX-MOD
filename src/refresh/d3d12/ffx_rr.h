@@ -39,6 +39,9 @@ typedef struct d3d12_ffx_rr_inputs_s {
     float           depth_min, depth_max;   // |linear depth| outside this passes through
     uint32_t        width, height;      // render size this frame
     uint32_t        max_width, max_height;  // the images' size: the context is made for this
+    // FfxApiConfigureDenoiserKey 1..6 (normal strength, stability bias, max radiance, clip k,
+    // kernel relaxation, disocclusion threshold): below 0 = the SDK's default
+    float           tune[6];
     int             field;              // 0 the reflection layer, 1 the refraction layer: a context each
     uint32_t        frame_index;
     bool            reset;              // history invalid (map load, teleport, camera cut)
@@ -62,6 +65,34 @@ const char *d3d12_ffx_rr_take_messages(void);
 // The GPU must be idle.
 void d3d12_ffx_rr_destroy_context(void);
 void d3d12_ffx_rr_unload(void);
+
+/* FSR UPSCALING through the same loader (amd_fidelityfx_upscaler_dx12.dll next to
+   q2rtx.exe, or the driver's FSR 4): DLSS Super Resolution's place in the frame where
+   NGX is not there (DLSS.c's FSRUpscalerActive). Its calls go through the FFX API the
+   way a game's own FSR 3.1/4 does - what AMDLSS5 and OptiScaler hook. */
+typedef struct d3d12_ffx_upscale_inputs_s {
+    ID3D12Resource  *color;             // render size, HDR linear (TAA_OUTPUT)
+    ID3D12Resource  *depth;             // render size, R32: near / view z (inverted, infinite far)
+    ID3D12Resource  *motion;            // render size, RG: prevUV - curUV (PT_DLSS_MOTION)
+    ID3D12Resource  *output;            // output size (DLSS_OUTPUT)
+    float           jitter[2];          // pixels, DLSS's convention (DLSSDescribeEvaluation's)
+    uint32_t        render_width, render_height;
+    uint32_t        max_render_width, max_render_height;    // the context is made for these
+    uint32_t        output_width, output_height;
+    float           sharpness;          // 0 = no sharpening pass
+    float           frame_time_ms;
+    float           camera_near, fov_y; // view units; radians
+    float           meters_per_unit;
+    bool            reset;
+} d3d12_ffx_upscale_inputs_t;
+
+bool d3d12_ffx_upscale_available(void);
+// "FSR 4.1.2 (default), 3.1.5" etc., or why it is unavailable
+const char *d3d12_ffx_upscale_status(void);
+bool d3d12_ffx_upscale_dispatch(ID3D12GraphicsCommandList *cmd, const d3d12_ffx_upscale_inputs_t *in,
+                                void (*wait_idle)(void));
+// The GPU must be idle.
+void d3d12_ffx_upscale_destroy_context(void);
 
 #ifdef __cplusplus
 }

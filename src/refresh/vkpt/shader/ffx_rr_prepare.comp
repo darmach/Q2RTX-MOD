@@ -65,6 +65,16 @@ main()
 		return;
 	ivec2 ipos = out_pos + ivec2(push.field != 0 ? global_ubo.pt_field_offset : 0, 0);
 
+	// Field 1 is traced only where the pixel splits (glass, water - checkerboard_interleave
+	// reads it nowhere else). At a glass edge the split flag comes and goes with the jitter,
+	// and a pixel that is not split this frame would break field 1's history there: the
+	// edges shimmered. pt_ffx_field1_fill 1 hands the denoiser field 0's surface at those
+	// pixels instead, so the history runs on across the edge; 0 passes them through.
+	bool field1_idle = push.field != 0
+		&& bitCount(int(texelFetch(TEX_PT_VIEW_DIRECTION, out_pos, 0).w) & CHECKERBOARD_FLAG_FIELD_MASK) <= 1;
+	if (field1_idle && global_ubo.pt_ffx_field1_fill != 0)
+		ipos = out_pos;
+
 	vec3 low_freq  = texelFetch(TEX_PT_COLOR_LF_SH, ipos, 0).rgb / STORAGE_SCALE_LF;
 	vec3 high_freq = unpackRGBE(texelFetch(TEX_PT_COLOR_HF, ipos, 0).x) / STORAGE_SCALE_HF;
 	vec3 specular  = unpackRGBE(texelFetch(TEX_PT_COLOR_SPEC, ipos, 0).x) / STORAGE_SCALE_SPEC;
@@ -105,10 +115,9 @@ main()
 	// passes it through (frontend.c gives [0, 1e20])
 	if (distance >= PRIMARY_RAY_T_MAX * 0.999)
 		view_z = 1e30;
-	// Field 1 is traced only where the pixel splits (glass, water - checkerboard_interleave
-	// reads it nowhere else): elsewhere it holds nothing, so pass it through too rather
-	// than let the denoiser blur its zeros into the edges of the glass.
-	if (push.field != 0 && bitCount(int(texelFetch(TEX_PT_VIEW_DIRECTION, out_pos, 0).w) & CHECKERBOARD_FLAG_FIELD_MASK) <= 1)
+	// ...or, without the fill, past the depth bounds: passed through, its zeros kept out
+	// of the denoiser's filter at the glass edges
+	if (field1_idle && global_ubo.pt_ffx_field1_fill == 0)
 		view_z = 1e30;
 
 	vec3 normal = decode_normal(texelFetch(TEX_PT_NORMAL_A, ipos, 0).x);

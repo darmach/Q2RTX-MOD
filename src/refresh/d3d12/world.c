@@ -3166,7 +3166,8 @@ bool d3d12_world_render(ID3D12GraphicsCommandList4 *cmd, const d3d12_world_frame
         .caustic_sizes = { w.caustic_size[0], w.caustic_size[1], w.caustic_size[2] },
         .caustic_entries = CAUSTIC_CAPACITY,
         .caustic_width = CAUSTIC_LAUNCH_WIDTH,
-        .upscale = frame->dlss && !frame->dlss_bypass ? d3d12_frontend_dlss_record : NULL,
+        .upscale = !frame->dlss || frame->dlss_bypass ? NULL
+                 : frame->fsr ? d3d12_frontend_fsr_record : d3d12_frontend_dlss_record,
         .neural = frame->dlss5 ? d3d12_frontend_dlss5_record : NULL,
         .denoise = frame->ffx_denoise ? d3d12_frontend_ffx_denoise_record : NULL,
         .heaps = heaps,
@@ -3372,6 +3373,8 @@ bool d3d12_world_render(ID3D12GraphicsCommandList4 *cmd, const d3d12_world_frame
         .bloom_num_samples = frame->bloom_num_samples,
         .bloom_debug = frame->bloom_debug,
         .dlss = frame->dlss,
+        .fsr = frame->fsr,
+        .fsr_z_near = frame->fsr_z_near,
         .dlss_bypass = frame->dlss_bypass,
         .dlss5 = frame->dlss5,
         .output_width = frame->extents.unscaled_width,

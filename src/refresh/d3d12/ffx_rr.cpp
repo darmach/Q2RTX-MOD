@@ -20,6 +20,7 @@ AMD FSR Ray Regeneration through the FidelityFX API - see ffx_rr.h.
 #include "ffx_api_loader.h"
 #include "dx12/ffx_api_dx12.h"
 #include "ffx_denoiser.h"
+#include "ffx_upscale.h"
 
 #include "ffx_rr.h"
 
@@ -33,10 +34,20 @@ char            status[160] = "not loaded";
 
 // one context per path-tracer field, each with its own history: 0 the reflection layer
 // (the whole frame), 1 the refraction layer behind glass and water
+// FSR upscaling (ffx_upscale.h): one context, remade when its sizes or flags change
+bool            upscale_available;
+char            upscale_status[200] = "not loaded";
+ffxContext      upscale_context;
+uint32_t        upscale_made[5];    // max render w/h, output w/h, flags
+bool            upscale_failed;
+uint64_t        upscale_version;    // 0 = the SDK's default (pt_fsr_version)
+
 struct field_context {
     ffxContext  context;
     uint32_t    width, height;
     bool        failed;             // creation failed at this size: do not retry every frame
+    float       defaults[6];        // the SDK's values for FfxApiConfigureDenoiserKey 1..6
+    float       applied[6];         // what this context was last configured with
 } fields[2];
 
 // the SDK's messages, handed to the game's console by d3d12_ffx_rr_take_messages
@@ -136,11 +147,25 @@ bool make_context(field_context &f, int field, uint32_t width, uint32_t height)
         q.key = k.key;
         q.count = 1;
         q.data = &value;
+        const bool got = fn.Query(&context, &q.header) == FFX_API_RETURN_OK;
+        f.defaults[k.key - 1] = got ? value : -1.f;
+        f.applied[k.key - 1] = got ? value : -1.f;
         if (len > 0 && len < (int)sizeof(line))
-            len += (fn.Query(&context, &q.header) == FFX_API_RETURN_OK)
+            len += got
                 ? snprintf(line + len, sizeof(line) - len, " %s %g,", k.name, value)
                 : snprintf(line + len, sizeof(line) - len, " %s ?,", k.name);
     }
+    // and what the context holds on the card
+    FfxApiEffectMemoryUsage usage = {};
+    ffxQueryDescDenoiserGetGPUMemoryUsage mq = {};
+    mq.header.type = FFX_API_QUERY_DESC_TYPE_DENOISER_GPU_MEMORY_USAGE;
+    mq.device = device;
+    mq.maxRenderSize.width = width;
+    mq.maxRenderSize.height = height;
+    mq.signalFlags = FFX_DENOISER_SIGNAL_INDIRECT_DIFFUSE | FFX_DENOISER_SIGNAL_INDIRECT_SPECULAR;
+    mq.gpuMemoryUsage = &usage;
+    if (len > 0 && len < (int)sizeof(line) && fn.Query(&context, &mq.header) == FFX_API_RETURN_OK)
+        len += snprintf(line + len, sizeof(line) - len, " video memory %.0f MB", usage.totalUsageInBytes / 1048576.0);
     if (len > 0 && len < (int)sizeof(line) - 1)
         snprintf(line + len, sizeof(line) - len, "\n");
     note(line);
@@ -201,19 +226,45 @@ extern "C" bool d3d12_ffx_rr_load(ID3D12Device *dev)
     if (fn.Query(NULL, &q.header) != FFX_API_RETURN_OK || count == 0) {
         snprintf(status, sizeof(status), "no Ray Regeneration provider for this GPU/driver "
                  "(amd_fidelityfx_denoiser_dx12.dll missing, or not an RDNA 4 GPU)");
-        return false;
+    } else {
+        uint64_t ids[8] = {};
+        const char *names[8] = {};
+        if (count > 8)
+            count = 8;
+        q.versionIds = ids;
+        q.versionNames = names;
+        fn.Query(NULL, &q.header);
+        snprintf(status, sizeof(status), "FSR Ray Regeneration %s", names[0] ? names[0] : "(unnamed)");
+        available = true;
     }
-    uint64_t ids[8] = {};
-    const char *names[8] = {};
-    if (count > 8)
-        count = 8;
-    q.versionIds = ids;
-    q.versionNames = names;
-    fn.Query(NULL, &q.header);
 
-    snprintf(status, sizeof(status), "FSR Ray Regeneration %s", names[0] ? names[0] : "(unnamed)");
-    available = true;
-    return true;
+    // the upscaler, through the same loader (amd_fidelityfx_upscaler_dx12.dll, or the
+    // driver's FSR 4 override): every version it offers, the first being the default
+    debug.effectId = FFX_API_EFFECT_ID_UPSCALE;
+    fn.Configure(NULL, &debug.header);
+    uint64_t ucount = 0;
+    ffxQueryDescGetVersions uq = {};
+    uq.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+    uq.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+    uq.device = device;
+    uq.outputCount = &ucount;
+    if (fn.Query(NULL, &uq.header) != FFX_API_RETURN_OK || ucount == 0) {
+        snprintf(upscale_status, sizeof(upscale_status), "no provider (amd_fidelityfx_upscaler_dx12.dll missing)");
+    } else {
+        uint64_t ids[8] = {};
+        const char *names[8] = {};
+        if (ucount > 8)
+            ucount = 8;
+        uq.versionIds = ids;
+        uq.versionNames = names;
+        fn.Query(NULL, &uq.header);
+        int len = snprintf(upscale_status, sizeof(upscale_status), "FSR");
+        for (uint64_t i = 0; i < ucount && len > 0 && len < (int)sizeof(upscale_status); i++)
+            len += snprintf(upscale_status + len, sizeof(upscale_status) - len, "%s %s%s", i ? "," : "",
+                            names[i] ? names[i] : "?", i ? "" : " (default)");
+        upscale_available = true;
+    }
+    return available || upscale_available;
 }
 
 extern "C" bool d3d12_ffx_rr_available(void)
@@ -250,6 +301,24 @@ extern "C" bool d3d12_ffx_rr_dispatch(ID3D12GraphicsCommandList *cmd, const d3d1
             return false;
         }
         f.failed = false;
+    }
+
+    // the tunables (pt_ffx_* in frontend.c), set when they change
+    for (int k = 0; k < 6; k++) {
+        const float want = in->tune[k] >= 0.f ? in->tune[k] : f.defaults[k];
+        if (want < 0.f || want == f.applied[k])
+            continue;
+        ffxConfigureDescDenoiserKeyValue c = {};
+        c.header.type = FFX_API_CONFIGURE_DESC_TYPE_DENOISER_KEYVALUE;
+        c.key = (uint64_t)(k + 1);
+        c.count = 1;
+        c.data = &want;
+        const ffxReturnCode_t cr = fn.Configure(&f.context, &c.header);
+        char msg[160];
+        snprintf(msg, sizeof(msg), "FSR Ray Regeneration: field %d key %d = %g%s\n", in->field, k + 1, want,
+                 cr == FFX_API_RETURN_OK ? "" : " (refused)");
+        note(msg);
+        f.applied[k] = want;
     }
 
     ffxDispatchDescDenoiserIndirectSpecular specular = {};
@@ -326,9 +395,119 @@ extern "C" void d3d12_ffx_rr_destroy_context(void)
     }
 }
 
+extern "C" bool d3d12_ffx_upscale_available(void)
+{
+    return upscale_available;
+}
+
+extern "C" const char *d3d12_ffx_upscale_status(void)
+{
+    return upscale_status;
+}
+
+extern "C" void d3d12_ffx_upscale_destroy_context(void)
+{
+    if (upscale_context) {
+        fn.DestroyContext(&upscale_context, NULL);
+        upscale_context = NULL;
+    }
+    memset(upscale_made, 0, sizeof(upscale_made));
+    upscale_failed = false;
+}
+
+extern "C" bool d3d12_ffx_upscale_dispatch(ID3D12GraphicsCommandList *cmd, const d3d12_ffx_upscale_inputs_t *in,
+                                           void (*wait_idle)(void))
+{
+    if (!upscale_available || !in->render_width || !in->output_width)
+        return false;
+
+    const uint32_t flags = FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE
+                         | FFX_UPSCALE_ENABLE_DEPTH_INVERTED | FFX_UPSCALE_ENABLE_DEPTH_INFINITE
+                         | FFX_UPSCALE_ENABLE_DYNAMIC_RESOLUTION;
+    const uint32_t want[5] = { in->max_render_width, in->max_render_height, in->output_width, in->output_height, flags };
+    if (upscale_context && memcmp(want, upscale_made, sizeof(want))) {
+        if (wait_idle)
+            wait_idle();
+        d3d12_ffx_upscale_destroy_context();
+    }
+    if (!upscale_context) {
+        if (upscale_failed)
+            return false;
+        ffxCreateBackendDX12Desc backend = {};
+        backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
+        backend.device = device;
+        // the API version built against: without it the runtime keeps to the old API
+        ffxCreateContextDescUpscaleVersion version = {};
+        version.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION;
+        version.header.pNext = &backend.header;
+        version.version = FFX_UPSCALER_VERSION;
+        ffxCreateContextDescUpscale desc = {};
+        desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+        desc.header.pNext = &version.header;
+        desc.flags = flags;
+        desc.maxRenderSize.width = in->max_render_width;
+        desc.maxRenderSize.height = in->max_render_height;
+        desc.maxUpscaleSize.width = in->output_width;
+        desc.maxUpscaleSize.height = in->output_height;
+        const ffxReturnCode_t r = fn.CreateContext(&upscale_context, &desc.header, NULL);
+        if (r != FFX_API_RETURN_OK) {
+            upscale_context = NULL;
+            upscale_failed = true;
+            snprintf(upscale_status, sizeof(upscale_status), "context creation failed (%u) at %ux%u -> %ux%u",
+                     (unsigned)r, in->max_render_width, in->max_render_height, in->output_width, in->output_height);
+            return false;
+        }
+        memcpy(upscale_made, want, sizeof(want));
+
+        // which version the loader picked, into the console
+        ffxQueryGetProviderVersion pv = {};
+        pv.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
+        const bool named = fn.Query(&upscale_context, &pv.header) == FFX_API_RETURN_OK && pv.versionName;
+        char line[256];
+        snprintf(line, sizeof(line), "FSR upscaler: FSR %s, context %ux%u -> %ux%u\n", named ? pv.versionName : "?",
+                 in->max_render_width, in->max_render_height, in->output_width, in->output_height);
+        note(line);
+    }
+
+    ffxDispatchDescUpscale d = {};
+    d.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
+    d.commandList = cmd;
+    d.color = resource(in->color);
+    d.depth = resource(in->depth);
+    d.motionVectors = resource(in->motion);
+    d.output = resource(in->output);
+    d.jitterOffset.x = in->jitter[0];
+    d.jitterOffset.y = in->jitter[1];
+    // UV-space vectors (prevUV - curUV) to pixels
+    d.motionVectorScale.x = (float)in->render_width;
+    d.motionVectorScale.y = (float)in->render_height;
+    d.renderSize.width = in->render_width;
+    d.renderSize.height = in->render_height;
+    d.upscaleSize.width = in->output_width;
+    d.upscaleSize.height = in->output_height;
+    d.enableSharpening = in->sharpness > 0.f;
+    d.sharpness = in->sharpness;
+    d.frameTimeDelta = in->frame_time_ms;
+    d.preExposure = 1.f;
+    d.reset = in->reset;
+    d.cameraNear = in->camera_near;
+    d.cameraFar = 3.402823466e+38f;     // infinite: FFX_UPSCALE_ENABLE_DEPTH_INFINITE
+    d.cameraFovAngleVertical = in->fov_y;
+    d.viewSpaceToMetersFactor = in->meters_per_unit;
+    const ffxReturnCode_t r = fn.Dispatch(&upscale_context, &d.header);
+    if (r != FFX_API_RETURN_OK) {
+        snprintf(upscale_status, sizeof(upscale_status), "dispatch failed (%u)", (unsigned)r);
+        return false;
+    }
+    return true;
+}
+
 extern "C" void d3d12_ffx_rr_unload(void)
 {
     d3d12_ffx_rr_destroy_context();
+    d3d12_ffx_upscale_destroy_context();
+    upscale_available = false;
+    snprintf(upscale_status, sizeof(upscale_status), "not loaded");
     if (loader) {
         FreeLibrary(loader);
         loader = NULL;

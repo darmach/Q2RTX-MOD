@@ -127,6 +127,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	IMG_DO(FFX_MOTION,                79, R16G16B16A16_SFLOAT, rgba16f, IMG_WIDTH,           IMG_HEIGHT     ) \
 	IMG_DO(FFX_DIFFUSE_ALBEDO,        80, R8G8B8A8_UNORM,      rgba8,   IMG_WIDTH,           IMG_HEIGHT     ) \
 	IMG_DO(FFX_SPECULAR_ALBEDO,       81, R8G8B8A8_UNORM,      rgba8,   IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(FSR_DEPTH,                 82, R32_SFLOAT,          r32f,    IMG_WIDTH_TAA,       IMG_HEIGHT_TAA ) \
 
 
 /* PT_PRIMARY_DIST: THE DISTANCE TO THE FIRST HIT, KEPT WHERE reflect_refract CANNOT
@@ -205,7 +206,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
    (prevUV - curUV, z delta), sqrt-encoded diffuse and specular albedo. Written by
    ffx_rr_prepare.comp, read back by ffx_rr_resolve.comp. 1x1 unless the denoiser runs
    (SCREEN_IMG_GROUP_FFX). */
-#define NUM_IMAGES_BASE     82
+#define NUM_IMAGES_BASE     83
 
 #define LIST_IMAGES_A_B \
 	IMG_DO(PT_VISBUF_PRIM_A,          NUM_IMAGES_BASE + 0,  R32G32_UINT,         rg32ui,  IMG_WIDTH_MGPU,      IMG_HEIGHT     ) \

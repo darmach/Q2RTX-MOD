@@ -543,6 +543,7 @@ set(SRC_SHADERS
 	refresh/vkpt/shader/compositing.comp
 	refresh/vkpt/shader/ffx_rr_prepare.comp
 	refresh/vkpt/shader/ffx_rr_resolve.comp
+	refresh/vkpt/shader/fsr_depth.comp
 	refresh/vkpt/shader/checkerboard_interleave.comp
 	refresh/vkpt/shader/reflect_flow.comp
 	refresh/vkpt/shader/asvgf_atrous.comp
@@ -926,7 +927,7 @@ IF (TARGET client)
         # AMD FSR Ray Regeneration: the FidelityFX API's headers (MIT, vendored); its
         # DLLs are loaded at run time, so nothing is linked
         set_source_files_properties(refresh/d3d12/ffx_rr.cpp PROPERTIES
-            INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/extern/agility-sdk/include;${CMAKE_SOURCE_DIR}/extern/fidelityfx/api/include;${CMAKE_SOURCE_DIR}/extern/fidelityfx/denoisers/include")
+            INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/extern/agility-sdk/include;${CMAKE_SOURCE_DIR}/extern/fidelityfx/api/include;${CMAKE_SOURCE_DIR}/extern/fidelityfx/denoisers/include;${CMAKE_SOURCE_DIR}/extern/fidelityfx/upscalers/include")
         TARGET_COMPILE_DEFINITIONS(client PRIVATE REF_D3D12=1)
     ENDIF()
 

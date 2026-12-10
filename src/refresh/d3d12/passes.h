@@ -86,6 +86,7 @@ typedef enum {
     D3D12_PASS_REFLECT_FLOW,                // reflect_flow.comp: pt_dlss_reflect_flow, right after the interleave
     D3D12_PASS_FFX_RR_PREPARE,              // ffx_rr_prepare.comp: FSR Ray Regeneration's inputs (ffx_denoise)
     D3D12_PASS_FFX_RR_RESOLVE,              // ffx_rr_resolve.comp: its output back where compositing reads
+    D3D12_PASS_FSR_DEPTH,                   // fsr_depth.comp: FSR's inverted depth from DLSS_DEPTH (fsr)
     D3D12_NUM_PASSES
 } d3d12_pass_t;
 
@@ -282,6 +283,8 @@ typedef struct {
     // DLSSEnabled: TAA_OUTPUT (at the render size) upscaled into DLSS_OUTPUT, and bloom
     // and tone mapping on that at the output size - vkpt's DLSS arm
     bool        dlss;
+    bool        fsr;                // ...done by FSR: fsr_depth.comp first, then `upscale`
+    float       fsr_z_near;         // fsr_depth.comp's near plane (vkpt_refdef.z_near)
     bool        dlss_bypass;        // photo mode: TAA_OUTPUT copied into DLSS_OUTPUT, no NGX
     uint32_t    output_width, output_height;    // qvk.extent_unscaled
     // DLSS 5 Neural Rendering on DLSS_OUTPUT after tone mapping (R_EndFrame_RTX's

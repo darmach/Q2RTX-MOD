@@ -47,6 +47,7 @@ const d3d12_pass_info_t d3d12_pass_info[D3D12_NUM_PASSES] = {
     [D3D12_PASS_REFLECT_FLOW]               = { D3D12_PL_STANDARD, "reflect_flow.comp" },
     [D3D12_PASS_FFX_RR_PREPARE]             = { D3D12_PL_STANDARD, "ffx_rr_prepare.comp" },
     [D3D12_PASS_FFX_RR_RESOLVE]             = { D3D12_PL_STANDARD, "ffx_rr_resolve.comp" },
+    [D3D12_PASS_FSR_DEPTH]                  = { D3D12_PL_STANDARD, "fsr_depth.comp" },
     [D3D12_PASS_TAAU]                       = { D3D12_PL_STANDARD, "asvgf_taau.comp" },
     [D3D12_PASS_TM_HISTOGRAM]               = { D3D12_PL_STANDARD, "tone_mapping_histogram.comp" },
     [D3D12_PASS_TM_CURVE]                   = { D3D12_PL_STANDARD, "tone_mapping_curve.comp" },
@@ -1127,6 +1128,12 @@ void d3d12_record_passes(const d3d12_passes_t *p, const d3d12_passes_frame_t *f)
                  (f->output_height + 15) / 16);
         } else if (p->upscale) {
             mark(&r, PROFILER_DLSS, PROFILER_START);
+            if (f->fsr) {
+                // FSR's depth: DLSS_DEPTH's linear z as near / z (fsr_depth.comp)
+                const struct { uint32_t w, h; float z_near; } push = { f->render_width, f->render_height, f->fsr_z_near };
+                pass(&r, D3D12_PASS_FSR_DEPTH, &push, sizeof(push), (f->render_width + 15) / 16,
+                     (f->render_height + 15) / 16);
+            }
             p->upscale(p->upscale_ctx, p->cmd);
             after_ngx(&r);
             mark(&r, PROFILER_DLSS, PROFILER_STOP);

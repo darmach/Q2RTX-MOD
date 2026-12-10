@@ -518,6 +518,8 @@ typedef struct {
     // DLSSEnabled: frontend.c's d3d12_frontend_dlss_record upscales TAA_OUTPUT into
     // DLSS_OUTPUT, which bloom, tone mapping and the screen then use at the output size
     bool                dlss;
+    bool                fsr;                // FSR upscaling in DLSS's place (FSRUpscalerActive)
+    float               fsr_z_near;         // fsr_depth.comp's near plane
     // photo mode (vkpt_fg_bypassed): NGX is skipped, and the accumulated TAA_OUTPUT is
     // copied into DLSS_OUTPUT in its place (vkpt_blit_accumulated_to_dlss_output)
     bool                dlss_bypass;
@@ -810,6 +812,8 @@ bool d3d12_frontend_dlss5_record(void *ctx, ID3D12GraphicsCommandList4 *cmd, int
 // passes.c's denoise callback, for a frame with `ffx_denoise`: FSR Ray Regeneration
 // over the FFX_* images that ffx_rr_prepare.comp wrote (ffx_rr.cpp)
 bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cmd, int field);
+// passes.c's upscale callback for a frame with `fsr`: FSR in DLSS Super Resolution's place
+void d3d12_frontend_fsr_record(void *ctx, ID3D12GraphicsCommandList4 *cmd);
 /* FRAME GENERATION (pt_dlss_fg), DLSSGApply's D3D12 half. */
 // R_BeginFrame, before anything else: the swapchain on the present queue and
 // fg_present.c's thread running while frame generation is wanted, back otherwise

@@ -661,6 +661,70 @@ void d3d12_frontend_dlss_record(void *ctx, ID3D12GraphicsCommandList4 *cmd)
     }
 }
 
+/* AMD FSR UPSCALING: passes.c's upscale callback where NGX is not there (frame->fsr,
+   DLSS.c's FSRUpscalerActive). The frame is DLSS Super Resolution's - the render scale
+   pt_dlss picks, its jitter, TAA_OUTPUT as the colour, PT_DLSS_MOTION's UV motion,
+   DLSS_OUTPUT as the result - and fsr_depth.comp has just written FSR_DEPTH, the
+   inverted infinite depth FSR takes in place of DLSS's linear one. */
+void d3d12_frontend_fsr_record(void *ctx, ID3D12GraphicsCommandList4 *cmd)
+{
+    (void)ctx;
+    static cvar_t *sharpness;
+    if (!sharpness)
+        sharpness = Cvar_Get("pt_fsr_sharpness", "0", CVAR_ARCHIVE);
+
+    DLSSRenderResolution res = {
+        .inputWidth = (int)qvk.extent_render.width,
+        .inputHeight = (int)qvk.extent_render.height,
+        .outputWidth = (int)qvk.extent_unscaled.width,
+        .outputHeight = (int)qvk.extent_unscaled.height,
+    };
+    DLSSClampResolution(&res);
+    DLSSRenderResolution feature_res = res;
+    DLSSFeatureResolution(&feature_res);
+
+    DLSSEvaluation ev;
+    DLSSDescribeEvaluation(vkpt_refdef.uniform_buffer.sub_pixel_jitter, &ev);
+
+    // the time since the last upscale, for FSR's own exposure and history weighting
+    static uint64_t last_us;
+    const uint64_t now_us = Sys_Microseconds();
+    const float frame_ms = last_us && now_us > last_us ? (float)((now_us - last_us) / 1000.0) : 16.7f;
+    last_us = now_us;
+
+    // the vertical field of view from the projection: |P[1][1]| = 1 / tan(fov_y / 2)
+    const float p11 = fabsf((*vkpt_refdef.uniform_buffer.P)[5]);
+
+    const d3d12_ffx_upscale_inputs_t in = {
+        .color = d3d12_world_image(ev.color_image),
+        .depth = d3d12_world_image(VKPT_IMG_FSR_DEPTH),
+        .motion = d3d12_world_image(VKPT_IMG_PT_DLSS_MOTION),
+        .output = d3d12_world_image(VKPT_IMG_DLSS_OUTPUT),
+        .jitter = { ev.jitter_x, ev.jitter_y },
+        .render_width = (uint32_t)res.inputWidth,
+        .render_height = (uint32_t)res.inputHeight,
+        .max_render_width = (uint32_t)feature_res.inputWidth,
+        .max_render_height = (uint32_t)feature_res.inputHeight,
+        .output_width = (uint32_t)res.outputWidth,
+        .output_height = (uint32_t)res.outputHeight,
+        .sharpness = sharpness->value < 0.f ? 0.f : sharpness->value > 1.f ? 1.f : sharpness->value,
+        .frame_time_ms = frame_ms > 200.f ? 200.f : frame_ms,
+        .camera_near = vkpt_refdef.z_near,
+        .fov_y = p11 > 0.f ? 2.f * atanf(1.f / p11) : 1.5708f,
+        .meters_per_unit = 0.0254f,     // Quake and Doom 3 units are about an inch
+        .reset = vkpt_dlss_take_history_reset(!frame_prep_valid || frame_prep.render_world),
+    };
+    const bool ok = d3d12_ffx_upscale_dispatch((ID3D12GraphicsCommandList *)cmd, &in, d3d12_wait_idle);
+    const char *messages = d3d12_ffx_rr_take_messages();
+    if (messages)
+        Com_WPrintf("%s", messages);
+    static bool reported;
+    if (!ok && !reported) {
+        Com_WPrintf("FSR upscaler: %s (reported once)\n", d3d12_ffx_upscale_status());
+        reported = true;
+    }
+}
+
 /* AMD FSR RAY REGENERATION: passes.c's denoise callback. ffx_rr_prepare.comp has just
    written the FFX_* images; this hands them to the SDK with the camera, as
    DLSSDescribeEvaluation hands them to Ray Reconstruction - the same conventions:
@@ -728,6 +792,14 @@ bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cm
         const float prev = -(vp[i * 4 + 0] * vp[12] + vp[i * 4 + 1] * vp[13] + vp[i * 4 + 2] * vp[14]);
         in.camera_delta[i] = prev - cur;
     }
+
+    // AMD's tunables, live: -1 = the SDK's default (logged when the context is made)
+    static const char *const tune_names[6] = {
+        "pt_ffx_normal_strength", "pt_ffx_stability_bias", "pt_ffx_max_radiance",
+        "pt_ffx_clip_k", "pt_ffx_kernel_relaxation", "pt_ffx_disocclusion",
+    };
+    for (int k = 0; k < 6; k++)
+        in.tune[k] = Cvar_Get(tune_names[k], "-1", 0)->value;
 
     // pt_ffx_bypass 1: no denoiser, the signals straight through prepare and resolve (a
     // check that the round trip loses nothing)
@@ -1236,6 +1308,7 @@ void d3d12_frontend_shutdown(void)
     // the GPU is idle by now (R_Shutdown); a Vulkan session after this one has no SDK
     d3d12_ffx_rr_unload();
     FFXDenoiserSetAvailable(qfalse);
+    FSRUpscalerSetAvailable(qfalse);
     // photo mode's free camera, as R_Shutdown_RTX does: a renderer switch from
     // inside photo mode would otherwise leave the next renderer in third person
     vkpt_freecam_reset();
@@ -1299,8 +1372,15 @@ void d3d12_frontend_world_init(void)
     // AMD FSR Ray Regeneration: the SDK's loader next to the exe and a provider for
     // this GPU; pt_ffx_denoiser is latched now (it sets the field layout). The images
     // follow the new layout and profile at the next frame (world.c's ensure_images).
-    const bool ffx = d3d12_ffx_rr_load((ID3D12Device *)d3d.device);
+    d3d12_ffx_rr_load((ID3D12Device *)d3d.device);
+    const bool ffx = d3d12_ffx_rr_available();
     FFXDenoiserSetAvailable(ffx ? qtrue : qfalse);
+    // ...and FSR upscaling, through the same loader: DLSS Super Resolution's place where
+    // NGX is not there (DLSS.c's FSRUpscalerActive; pt_dlss picks the mode)
+    FSRUpscalerSetAvailable(d3d12_ffx_upscale_available() ? qtrue : qfalse);
+    Com_Printf("FSR upscaler: %s%s\n", d3d12_ffx_upscale_status(),
+               !d3d12_ffx_upscale_available() ? "" : qvk.supports_ngx ? " - not used: DLSS is here" :
+               FSRUpscalerActive() ? " - upscaling (pt_fsr 1, pt_dlss sets the mode)" : " - off (pt_fsr 0 or pt_dlss 0)");
     Com_Printf("FSR Ray Regeneration: %s%s\n", d3d12_ffx_rr_status(),
                ffx ? (FFXDenoiserActive() ? " - denoising (pt_ffx_denoiser 1)" : " - off (pt_ffx_denoiser 0)") : "");
     DLSSAdoptParameters(NULL);
@@ -1506,7 +1586,7 @@ bool d3d12_frontend_prepare_frame(refdef_t *fd, int waterLevel, d3d12_world_fram
     // NGX for the first frame that wants DLSS - started in the background at R_Init
     // when pt_dlss was on (d3d12_frontend_ngx_prestart); if it cannot start, DLSS is
     // off until pt_dlss is changed (DLSSFeatureFailed)
-    if (DLSSEnabled() && !ngx_params && !ngx_start_failed && !dlss_start()) {
+    if (DLSSEnabled() && !FSRUpscalerActive() && !ngx_params && !ngx_start_failed && !dlss_start()) {
         ngx_start_failed = true;
         DLSSFeatureFailed();
     }
@@ -1700,7 +1780,10 @@ bool d3d12_frontend_prepare_frame(refdef_t *fd, int waterLevel, d3d12_world_fram
     frame->caustic_photons = prep->caustic_photons;
     // DLSSApply (d3d12_frontend_dlss_record), and whether the interleave pass
     // writes TAA_OUTPUT itself (the UBO is this frame's)
-    frame->dlss = DLSSEnabled() && ngx_params;
+    frame->dlss = DLSSEnabled() && (ngx_params || FSRUpscalerActive());
+    // FSR in DLSS's place (no NGX): d3d12_frontend_fsr_record, after fsr_depth.comp
+    frame->fsr = frame->dlss && FSRUpscalerActive();
+    frame->fsr_z_near = vkpt_refdef.z_near;
     // photo mode bypasses DLSS (vkpt's accumulation_bypasses_dlss): the accumulation
     // is the image. NGX saw none of the pause, so the first frame after it starts its
     // history again, as vkpt asks every bypassed frame.
