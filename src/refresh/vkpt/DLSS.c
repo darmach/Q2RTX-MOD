@@ -44,6 +44,15 @@ cvar_t* cvar_pt_dlss_field_res = NULL;
 cvar_t* cvar_pt_dlss_diff_hitdist = NULL;
 cvar_t* cvar_pt_ffx_denoiser = NULL;
 cvar_t* cvar_pt_fsr = NULL;
+cvar_t* cvar_pt_dlss_scale = NULL;
+
+// pt_dlss_scale changed: pt_dlss's own callback, so each renderer remakes its images its way
+static void DlssScaleChanged(cvar_t* self)
+{
+    (void)self;
+    if (cvar_pt_dlss && cvar_pt_dlss->changed)
+        cvar_pt_dlss->changed(cvar_pt_dlss);
+}
 cvar_t* cvar_pt_dlss_reflected_albedo = NULL;
 cvar_t* cvar_pt_dlss_spec_motion = NULL;
 cvar_t* cvar_pt_dlss_rr_mat_yflip = NULL;
@@ -151,6 +160,9 @@ void InitDLSSCvars()
 
     // FSR in DLSS Super Resolution's place where NGX is missing (FSRUpscalerActive above)
     cvar_pt_fsr = Cvar_Get("pt_fsr", "1", CVAR_ARCHIVE);
+    // the render scale under DLSS / FSR in percent, 0 = the pt_dlss mode's (DLSSModeSelected)
+    cvar_pt_dlss_scale = Cvar_Get("pt_dlss_scale", "0", CVAR_ARCHIVE);
+    cvar_pt_dlss_scale->changed = DlssScaleChanged;
 
     // Reflected albedo guide - the base colour of the surface seen IN the reflection, so
     // RR can demodulate before filtering instead of blurring the reflected texture.
@@ -1499,6 +1511,13 @@ void DLSSModeSelected(cvar_t* self) {
     case 5:
         Cvar_SetInteger(scr_viewsize, 100, FROM_MENU);
         break;
+    }
+
+    // pt_dlss_scale: any render scale under an upscaling mode, in percent (75 = 1080p of
+    // 1440p); 0 keeps the mode's own
+    if (self->integer != 0 && cvar_pt_dlss_scale && cvar_pt_dlss_scale->integer > 0) {
+        int scale = cvar_pt_dlss_scale->integer;
+        Cvar_SetInteger(scr_viewsize, scale < 25 ? 25 : scale > 100 ? 100 : scale, FROM_MENU);
     }
 
     oldCvarValue = self->integer;
