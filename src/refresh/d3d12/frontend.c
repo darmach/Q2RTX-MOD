@@ -780,11 +780,20 @@ bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cm
     };
     memcpy(in.view, *ubo->V, sizeof(in.view));
     memcpy(in.projection, *ubo->P, sizeof(in.projection));
-    const float zn = vkpt_refdef.z_near, zf = vkpt_refdef.z_far;
-    in.projection[2] = 0.f;
-    in.projection[6] = 0.f;
-    in.projection[10] = zf / (zf - zn);
-    in.projection[14] = -zf * zn / (zf - zn);
+    // pt_ffx_proj_raw 1: the projection's depth row as it is (GL, camera down -z), to go with
+    // pt_ffx_depth_sign -1; 0: a +z D3D depth row, as until 2026-12-11
+    // pt_ffx_unit_scale (UBO, as ffx_rr_prepare.comp): world units handed over - the view's
+    // translation, the camera delta below and the depth row's planes scale with the depth
+    const float units = ubo->pt_ffx_unit_scale > 0.f ? ubo->pt_ffx_unit_scale : 1.f;
+    for (int i = 12; i < 15; i++)
+        in.view[i] *= units;
+    const float zn = vkpt_refdef.z_near * units, zf = vkpt_refdef.z_far * units;
+    if (!Cvar_Get("pt_ffx_proj_raw", "0", 0)->integer) {
+        in.projection[2] = 0.f;
+        in.projection[6] = 0.f;
+        in.projection[10] = zf / (zf - zn);
+        in.projection[14] = -zf * zn / (zf - zn);
+    }
     if (pt_ffx_mat_yflip->integer)
         for (int c = 0; c < 4; c++)
             in.projection[c * 4 + 1] = -in.projection[c * 4 + 1];
@@ -794,7 +803,7 @@ bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cm
     for (int i = 0; i < 3; i++) {
         const float cur = -(v[i * 4 + 0] * v[12] + v[i * 4 + 1] * v[13] + v[i * 4 + 2] * v[14]);
         const float prev = -(vp[i * 4 + 0] * vp[12] + vp[i * 4 + 1] * vp[13] + vp[i * 4 + 2] * vp[14]);
-        in.camera_delta[i] = prev - cur;
+        in.camera_delta[i] = (prev - cur) * units;
     }
 
     // AMD's tunables, live: -1 = the SDK's default (logged when the context is made)

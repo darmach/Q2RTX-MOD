@@ -136,6 +136,11 @@ main()
 
 	vec3 normal = decode_normal(texelFetch(TEX_PT_NORMAL_A, ipos, 0).x);
 
+	// pt_ffx_unit_scale (below): the hit distances in the same world units as the depth
+	const float hit_units = global_ubo.pt_ffx_unit_scale > 0.0 ? global_ubo.pt_ffx_unit_scale : 1.0;
+	hit_diffuse *= hit_units;
+	hit_specular *= hit_units;
+
 	// pt_ffx_scale: a diagnostic range factor, undone in ffx_rr_resolve.comp
 	imageStore(IMG_FFX_DIFFUSE, out_pos, vec4(diffuse * global_ubo.pt_ffx_scale, hit_diffuse));
 	imageStore(IMG_FFX_SPECULAR, out_pos, vec4(specular * global_ubo.pt_ffx_scale, hit_specular));
@@ -143,8 +148,13 @@ main()
 		imageStore(IMG_FFX_DIRECT_DIFFUSE, out_pos, vec4(direct_diffuse * global_ubo.pt_ffx_scale, 0));
 		imageStore(IMG_FFX_DIRECT_SPECULAR, out_pos, vec4(direct_specular * global_ubo.pt_ffx_scale, 0));
 	}
-	imageStore(IMG_FFX_LINEAR_DEPTH, out_pos, vec4(view_z));
-	imageStore(IMG_FFX_MOTION, out_pos, vec4(motion.xy, motion.z * cos_axis, 0));
+	// pt_ffx_depth_sign: -1 hands over GL view-space z (negative in front), as the matrices
+	// pt_ffx_unit_scale: world units handed over (0.0254 = metres, as AMD's sample); the sky's
+	// 1e30 stays past the depth bounds either way
+	const float zsign = global_ubo.pt_ffx_depth_sign < 0.0 ? -1.0 : 1.0;
+	const float units = global_ubo.pt_ffx_unit_scale > 0.0 ? global_ubo.pt_ffx_unit_scale : 1.0;
+	imageStore(IMG_FFX_LINEAR_DEPTH, out_pos, vec4(view_z * zsign * units));
+	imageStore(IMG_FFX_MOTION, out_pos, vec4(motion.xy, motion.z * cos_axis * zsign * units, 0));
 	// material type 0 everywhere, as the guide says to start (5.4)
 	imageStore(IMG_FFX_NORMAL, out_pos, vec4(normal_to_octahedron_uv(normal), metal_rough.y, 0));
 	imageStore(IMG_FFX_DIFFUSE_ALBEDO, out_pos, vec4(sqrt(clamp(albedo, vec3(0), vec3(1))), 1));
