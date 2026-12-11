@@ -1276,6 +1276,8 @@ sparse_inactive_pixel(ivec2 ipos)
 	imageStore(IMG_PT_COLOR_LF_COCG, ipos, vec4(0));
 	imageStore(IMG_PT_COLOR_HF, ipos, uvec4(packRGBE(vec3(0))));
 	imageStore(IMG_PT_COLOR_SPEC, ipos, uvec4(packRGBE(vec3(0))));
+	if(global_ubo.pt_ffx_split != 0) // indirect_lighting.rgen adds this frame's indirect specular here
+		imageStore(IMG_PT_COLOR_SPEC_INDIRECT, ipos, uvec4(packRGBE(vec3(0))));
 	imageStore(IMG_PT_RAYLENGTH_DIFFUSE, ipos, vec4(0));
 
 	uint material_id = floatBitsToUint(texelFetch(TEX_PT_SHADING_POSITION, ipos, 0).w);
@@ -1378,6 +1380,8 @@ main()
 			imageStore(IMG_PT_COLOR_LF_COCG, ipos, vec4(0));
 			imageStore(IMG_PT_COLOR_HF, ipos, uvec4(packRGBE(vec3(0))));
 			imageStore(IMG_PT_COLOR_SPEC, ipos, uvec4(packRGBE(vec3(0))));
+			if(global_ubo.pt_ffx_split != 0) // indirect_lighting.rgen adds this frame's indirect specular here
+				imageStore(IMG_PT_COLOR_SPEC_INDIRECT, ipos, uvec4(packRGBE(vec3(0))));
 			return;
 		}
 	}
@@ -1423,6 +1427,8 @@ main()
 	imageStore(IMG_PT_COLOR_LF_COCG, ipos, vec4(0));
 	imageStore(IMG_PT_COLOR_HF, ipos, uvec4(packRGBE(high_freq)));
 	imageStore(IMG_PT_COLOR_SPEC, ipos, uvec4(packRGBE(specular)));
+	if(global_ubo.pt_ffx_split != 0) // indirect_lighting.rgen adds this frame's indirect specular here
+		imageStore(IMG_PT_COLOR_SPEC_INDIRECT, ipos, uvec4(packRGBE(vec3(0))));
 	
 
 }

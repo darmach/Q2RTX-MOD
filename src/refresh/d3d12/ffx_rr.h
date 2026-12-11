@@ -28,9 +28,13 @@ typedef struct d3d12_ffx_rr_inputs_s {
     ID3D12Resource  *normals;           // RG: octahedral normal in [0,1], B: linear roughness, A: material type
     ID3D12Resource  *diffuse_albedo;    // RGB: sqrt(diffuse albedo)
     ID3D12Resource  *specular_albedo;   // RGB: sqrt(specular albedo)
-    // signals, denoised in place: RGB demodulated radiance, A hit distance
+    // signals, denoised in place: RGB demodulated radiance, A hit distance. Under split
+    // diffuse / specular are the INDIRECT signals and direct_* the direct ones (A unused)
     ID3D12Resource  *diffuse;
     ID3D12Resource  *specular;
+    ID3D12Resource  *direct_diffuse;
+    ID3D12Resource  *direct_specular;
+    bool            split;              // pt_ffx_split: the four signals, not two (the context is remade on a change)
 
     float           jitter[2];          // camera jitter in pixels
     float           camera_delta[3];    // previous - current camera position, world space

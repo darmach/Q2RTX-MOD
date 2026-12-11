@@ -1579,9 +1579,21 @@ main()
 	{
 		bounce_contrib *= STORAGE_SCALE_SPEC;
 
-		vec3 specular = unpackRGBE(imageLoad(IMG_PT_COLOR_SPEC, ipos).x);
-		specular += bounce_contrib;
-		imageStore(IMG_PT_COLOR_SPEC, ipos, uvec4(packRGBE(specular)));
+		// pt_ffx_split: the FFX denoiser takes direct and indirect specular as separate
+		// signals, so the bounce goes to its own image and PT_COLOR_SPEC stays direct
+		// (direct_lighting.rgen zeroed this one); ffx_rr_resolve.comp writes the sum back
+		if(global_ubo.pt_ffx_split != 0)
+		{
+			vec3 specular = unpackRGBE(imageLoad(IMG_PT_COLOR_SPEC_INDIRECT, ipos).x);
+			specular += bounce_contrib;
+			imageStore(IMG_PT_COLOR_SPEC_INDIRECT, ipos, uvec4(packRGBE(specular)));
+		}
+		else
+		{
+			vec3 specular = unpackRGBE(imageLoad(IMG_PT_COLOR_SPEC, ipos).x);
+			specular += bounce_contrib;
+			imageStore(IMG_PT_COLOR_SPEC, ipos, uvec4(packRGBE(specular)));
+		}
 	}
 	else
 	{

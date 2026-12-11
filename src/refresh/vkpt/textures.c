@@ -3199,6 +3199,11 @@ static bool image_is_active(int index, uint32_t profile)
 	case VKPT_IMG_FFX_MOTION:
 	case VKPT_IMG_FFX_DIFFUSE_ALBEDO:
 	case VKPT_IMG_FFX_SPECULAR_ALBEDO:
+	case VKPT_IMG_FFX_DIRECT_DIFFUSE:
+	case VKPT_IMG_FFX_DIRECT_SPECULAR:
+	/* direct_lighting.rgen / indirect_lighting.rgen write it only under pt_ffx_split,
+	   which main.c forces off without the FFX denoiser */
+	case VKPT_IMG_PT_COLOR_SPEC_INDIRECT:
 		return (profile & SCREEN_IMG_GROUP_FFX) != 0;
 
 	default:

@@ -6,10 +6,12 @@ renderer's own and unchanged.
 
   PT_COLOR_HF   = denoised diffuse (all of it: direct + indirect, LF folded in)
   PT_COLOR_LF   = 0
-  PT_COLOR_SPEC = denoised specular * max(0.01, F0), the factor prepare divided out
+  PT_COLOR_SPEC = denoised specular (direct + indirect) * the specular albedo prepare
+                  divided out (ffx_rr_common.glsl)
 
-Each is undone of the scale composite_color applies (flt_scale_*), so compositing.comp's
-arithmetic gives back exactly what the denoiser produced.
+Under pt_ffx_split the direct and indirect halves come from their own FFX_* images and
+are summed here. Each is undone of the scale composite_color applies (flt_scale_*), so
+compositing.comp's arithmetic gives back exactly what the denoiser produced.
 */
 
 #version 460
@@ -31,6 +33,7 @@ layout(push_constant, std140) uniform FfxField {
 
 #include "utils.glsl"
 #include "brdf.glsl"
+#include "ffx_rr_common.glsl"
 
 void
 main()
@@ -42,12 +45,16 @@ main()
 
 	vec3 diffuse  = max(imageLoad(IMG_FFX_DIFFUSE, out_pos).rgb, vec3(0));
 	vec3 specular = max(imageLoad(IMG_FFX_SPECULAR, out_pos).rgb, vec3(0));
+	if (global_ubo.pt_ffx_split != 0) {
+		diffuse  += max(imageLoad(IMG_FFX_DIRECT_DIFFUSE, out_pos).rgb, vec3(0));
+		specular += max(imageLoad(IMG_FFX_DIRECT_SPECULAR, out_pos).rgb, vec3(0));
+	}
 
 	vec3 base_color = texelFetch(TEX_PT_BASE_COLOR_A, ipos, 0).rgb;
 	float metallic = texelFetch(TEX_PT_METALLIC_A, ipos, 0).r;
 	vec3 albedo, base_reflectivity;
 	get_reflectivity(base_color, metallic, albedo, base_reflectivity);
-	vec3 spec_scale = max(vec3(0.01), base_reflectivity);
+	vec3 spec_scale = ffx_specular_albedo(ipos, base_reflectivity);
 	const float range = 1.0 / max(global_ubo.pt_ffx_scale, 1e-6);   // ffx_rr_prepare.comp's factor
 	diffuse *= range;
 	specular *= range;

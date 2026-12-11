@@ -45,6 +45,7 @@ uint64_t        upscale_version;    // 0 = the SDK's default (pt_fsr_version)
 struct field_context {
     ffxContext  context;
     uint32_t    width, height;
+    bool        split;              // made with the direct signals too (pt_ffx_split)
     bool        failed;             // creation failed at this size: do not retry every frame
     float       defaults[6];        // the SDK's values for FfxApiConfigureDenoiserKey 1..6
     float       applied[6];         // what this context was last configured with
@@ -100,7 +101,22 @@ void copy_matrix(FfxApiMatrix4x4 *out, const float m[16])
     memcpy(out, m, sizeof(*out));
 }
 
-bool make_context(field_context &f, int field, uint32_t width, uint32_t height)
+// The path tracer keeps diffuse and specular apart, and direct from indirect: direct
+// diffuse is PT_COLOR_HF, indirect diffuse LF, and under pt_ffx_split indirect_lighting.rgen
+// keeps the bounce's specular apart from direct_lighting.rgen's. The SDK filters each kind
+// as it should be (denoising.md 1.2): indirect light widely, guided by its hit distance;
+// direct light - the highlights, and the N.L shading that shows a bump map - tightly.
+// Without split (as until 2026-12-11) everything went in as the two indirect signals, and
+// the wide filtering smeared the highlights and the bumps flat.
+uint32_t signal_flags(bool split)
+{
+    uint32_t s = FFX_DENOISER_SIGNAL_INDIRECT_DIFFUSE | FFX_DENOISER_SIGNAL_INDIRECT_SPECULAR;
+    if (split)
+        s |= FFX_DENOISER_SIGNAL_DIRECT_DIFFUSE | FFX_DENOISER_SIGNAL_DIRECT_SPECULAR;
+    return s;
+}
+
+bool make_context(field_context &f, int field, uint32_t width, uint32_t height, bool split)
 {
     ffxContext &context = f.context;
     ffxCreateBackendDX12Desc backend = {};
@@ -113,10 +129,7 @@ bool make_context(field_context &f, int field, uint32_t width, uint32_t height)
     desc.version = FFX_DENOISER_VERSION;
     desc.maxRenderSize.width = width;
     desc.maxRenderSize.height = height;
-    // The path tracer keeps diffuse and specular apart but direct and indirect together
-    // (indirect_lighting.rgen adds its bounce onto direct_lighting.rgen's), so both go in
-    // as the "indirect" signals: those carry a hit distance, which the tracer has.
-    desc.signalFlags = FFX_DENOISER_SIGNAL_INDIRECT_DIFFUSE | FFX_DENOISER_SIGNAL_INDIRECT_SPECULAR;
+    desc.signalFlags = signal_flags(split);
     desc.checkerboardSignalFlags = FFX_DENOISER_SIGNAL_NONE;
     desc.flags = 0;
 
@@ -128,6 +141,7 @@ bool make_context(field_context &f, int field, uint32_t width, uint32_t height)
     }
     f.width = width;
     f.height = height;
+    f.split = split;
 
     // the tunables' defaults, into the console once per context (FfxApiConfigureDenoiserKey)
     static const struct { uint64_t key; const char *name; } keys[] = {
@@ -139,7 +153,8 @@ bool make_context(field_context &f, int field, uint32_t width, uint32_t height)
         { FFX_API_CONFIGURE_DENOISER_KEY_DISOCCLUSION_THRESHOLD, "disocclusion threshold" },
     };
     char line[512];
-    int len = snprintf(line, sizeof(line), "FSR Ray Regeneration: field %d context %ux%u; defaults:", field, width, height);
+    int len = snprintf(line, sizeof(line), "FSR Ray Regeneration: field %d context %ux%u, %s; defaults:", field, width, height,
+                       split ? "direct + indirect signals" : "indirect signals only (pt_ffx_split 0)");
     for (const auto &k : keys) {
         float value = 0.f;
         ffxQueryDescDenoiserGetDefaultKeyValue q = {};
@@ -162,7 +177,7 @@ bool make_context(field_context &f, int field, uint32_t width, uint32_t height)
     mq.device = device;
     mq.maxRenderSize.width = width;
     mq.maxRenderSize.height = height;
-    mq.signalFlags = FFX_DENOISER_SIGNAL_INDIRECT_DIFFUSE | FFX_DENOISER_SIGNAL_INDIRECT_SPECULAR;
+    mq.signalFlags = signal_flags(split);
     mq.gpuMemoryUsage = &usage;
     if (len > 0 && len < (int)sizeof(line) && fn.Query(&context, &mq.header) == FFX_API_RETURN_OK)
         len += snprintf(line + len, sizeof(line) - len, " video memory %.0f MB", usage.totalUsageInBytes / 1048576.0);
@@ -285,19 +300,21 @@ extern "C" bool d3d12_ffx_rr_dispatch(ID3D12GraphicsCommandList *cmd, const d3d1
 
     if (in->field < 0 || in->field > 1)
         return false;
+    const bool split = in->split && in->direct_diffuse && in->direct_specular;
     field_context &f = fields[in->field];
-    if (f.context && (f.width != in->max_width || f.height != in->max_height)) {
+    if (f.context && (f.width != in->max_width || f.height != in->max_height || f.split != split)) {
         if (wait_idle)
             wait_idle();
         d3d12_ffx_rr_destroy_context();
     }
     if (!f.context) {
-        if (f.failed && f.width == in->max_width && f.height == in->max_height)
+        if (f.failed && f.width == in->max_width && f.height == in->max_height && f.split == split)
             return false;
-        if (!make_context(f, in->field, in->max_width, in->max_height)) {
+        if (!make_context(f, in->field, in->max_width, in->max_height, split)) {
             f.failed = true;
             f.width = in->max_width;
             f.height = in->max_height;
+            f.split = split;
             return false;
         }
         f.failed = false;
@@ -332,9 +349,23 @@ extern "C" bool d3d12_ffx_rr_dispatch(ID3D12GraphicsCommandList *cmd, const d3d1
     diffuse.signal.input = resource(in->diffuse);
     diffuse.signal.output = diffuse.signal.input;
 
+    // the direct signals, under split: chained in front, in place as the others
+    ffxDispatchDescDenoiserDirectSpecular direct_specular = {};
+    direct_specular.header.type = FFX_API_DISPATCH_DESC_TYPE_DENOISER_DIRECT_SPECULAR;
+    direct_specular.header.pNext = &diffuse.header;
+    ffxDispatchDescDenoiserDirectDiffuse direct_diffuse = {};
+    direct_diffuse.header.type = FFX_API_DISPATCH_DESC_TYPE_DENOISER_DIRECT_DIFFUSE;
+    direct_diffuse.header.pNext = &direct_specular.header;
+    if (split) {
+        direct_specular.signal.input = resource(in->direct_specular);
+        direct_specular.signal.output = direct_specular.signal.input;
+        direct_diffuse.signal.input = resource(in->direct_diffuse);
+        direct_diffuse.signal.output = direct_diffuse.signal.input;
+    }
+
     ffxDispatchDescDenoiser d = {};
     d.header.type = FFX_API_DISPATCH_DESC_TYPE_DENOISER;
-    d.header.pNext = &diffuse.header;
+    d.header.pNext = split ? &direct_diffuse.header : &diffuse.header;
     d.commandList = cmd;
     d.linearDepth = resource(in->linear_depth);
     d.motionVectors = resource(in->motion);

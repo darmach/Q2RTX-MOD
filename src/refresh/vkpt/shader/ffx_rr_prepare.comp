@@ -7,13 +7,19 @@ A-SVGF (flt_enable's chain bypassed, so PT_COLOR_LF_SH.rgb is plain irradiance, 
 SH), full-resolution fields (field 0 at x < pt_field_offset is the whole frame, the
 reflection path), and the first bounce's hit distances in PT_RAYLENGTH_*.
 
-Signals - demodulated, as the denoiser's guide asks (section 5.1.1):
-  diffuse  = LF + HF, which compositing.comp multiplies by the diffuse albedo
-  specular = SPEC / max(0.01, F0). With flt_enable 0 the tracer leaves its specular
-             modulated (brdf.glsl's modulate_specular is the identity then), so it is
-             divided here and multiplied back in ffx_rr_resolve.comp - the same factor
-             both ways, so nothing changes where the denoiser passes a pixel through.
-  alpha    = the first bounce's hit distance (diffuse; specular falls back to it).
+Signals - demodulated, as the denoiser's guide asks (section 5.1.1). pt_ffx_split 1
+(the default since 2026-12-11) hands over the four the SDK knows, each filtered as its
+kind should be - direct light tightly, indirect widely:
+  direct diffuse    = HF (FFX_DIRECT_DIFFUSE)    indirect diffuse  = LF (FFX_DIFFUSE)
+  direct specular   = SPEC (FFX_DIRECT_SPECULAR) indirect specular = SPEC_INDIRECT (FFX_SPECULAR)
+pt_ffx_split 0, as before: diffuse = LF + HF and specular = SPEC (direct + bounce) as
+the two indirect signals - the wide filtering then flattened highlights and bump maps.
+Specular is divided by ffx_specular_albedo (ffx_rr_common.glsl) and multiplied back in
+ffx_rr_resolve.comp: with flt_enable 0 the tracer leaves its specular modulated
+(brdf.glsl's modulate_specular is the identity then). The same factor both ways, so
+nothing changes where the denoiser passes a pixel through.
+  alpha = the first bounce's hit distance on the indirect signals (diffuse; specular
+          falls back to it); the direct ones have none.
 Guides: octahedral world normal + linear roughness, view-space z (the camera looks
 along +z), motion as prevUV - curUV plus the z delta, sqrt-encoded albedos.
 
@@ -51,6 +57,8 @@ vec2 normal_to_octahedron_uv(vec3 n)
 	return n.xy * 0.5 + 0.5;
 }
 
+#include "ffx_rr_common.glsl"
+
 vec3 finite_nonneg(vec3 v)
 {
 	return mix(max(v, vec3(0)), vec3(0), bvec3(isnan(v.x) || isinf(v.x), isnan(v.y) || isinf(v.y), isnan(v.z) || isinf(v.z)));
@@ -78,15 +86,21 @@ main()
 	vec3 low_freq  = texelFetch(TEX_PT_COLOR_LF_SH, ipos, 0).rgb / STORAGE_SCALE_LF;
 	vec3 high_freq = unpackRGBE(texelFetch(TEX_PT_COLOR_HF, ipos, 0).x) / STORAGE_SCALE_HF;
 	vec3 specular  = unpackRGBE(texelFetch(TEX_PT_COLOR_SPEC, ipos, 0).x) / STORAGE_SCALE_SPEC;
+	const bool split = global_ubo.pt_ffx_split != 0;
+	// split: PT_COLOR_SPEC is the direct specular, the bounce's is apart (indirect_lighting.rgen)
+	vec3 specular_indirect = split
+		? unpackRGBE(imageLoad(IMG_PT_COLOR_SPEC_INDIRECT, ipos).x) / STORAGE_SCALE_SPEC : vec3(0);
 
 	vec3 base_color = texelFetch(TEX_PT_BASE_COLOR_A, ipos, 0).rgb;
 	vec2 metal_rough = texelFetch(TEX_PT_METALLIC_A, ipos, 0).rg;
 	vec3 albedo, base_reflectivity;
 	get_reflectivity(base_color, metal_rough.x, albedo, base_reflectivity);
-	vec3 spec_scale = max(vec3(0.01), base_reflectivity);
+	vec3 spec_scale = ffx_specular_albedo(ipos, base_reflectivity);
 
-	vec3 diffuse = finite_nonneg(low_freq * global_ubo.flt_scale_lf + high_freq * global_ubo.flt_scale_hf);
-	specular = finite_nonneg(specular * global_ubo.flt_scale_spec / spec_scale);
+	vec3 diffuse = finite_nonneg(low_freq * global_ubo.flt_scale_lf + (split ? vec3(0) : high_freq * global_ubo.flt_scale_hf));
+	vec3 direct_diffuse = finite_nonneg(high_freq * global_ubo.flt_scale_hf);
+	vec3 direct_specular = finite_nonneg(specular * global_ubo.flt_scale_spec / spec_scale);
+	specular = split ? finite_nonneg(specular_indirect * global_ubo.flt_scale_spec / spec_scale) : direct_specular;
 
 	// first-bounce hit distances (indirect_lighting.rgen); the specular one is written only
 	// where a bounce looked for it, so fall back to the diffuse one
@@ -125,6 +139,10 @@ main()
 	// pt_ffx_scale: a diagnostic range factor, undone in ffx_rr_resolve.comp
 	imageStore(IMG_FFX_DIFFUSE, out_pos, vec4(diffuse * global_ubo.pt_ffx_scale, hit_diffuse));
 	imageStore(IMG_FFX_SPECULAR, out_pos, vec4(specular * global_ubo.pt_ffx_scale, hit_specular));
+	if (split) {
+		imageStore(IMG_FFX_DIRECT_DIFFUSE, out_pos, vec4(direct_diffuse * global_ubo.pt_ffx_scale, 0));
+		imageStore(IMG_FFX_DIRECT_SPECULAR, out_pos, vec4(direct_specular * global_ubo.pt_ffx_scale, 0));
+	}
 	imageStore(IMG_FFX_LINEAR_DEPTH, out_pos, vec4(view_z));
 	imageStore(IMG_FFX_MOTION, out_pos, vec4(motion.xy, motion.z * cos_axis, 0));
 	// material type 0 everywhere, as the guide says to start (5.4)

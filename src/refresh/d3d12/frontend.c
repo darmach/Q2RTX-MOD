@@ -759,6 +759,10 @@ bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cm
         .specular_albedo = d3d12_world_image(VKPT_IMG_FFX_SPECULAR_ALBEDO),
         .diffuse = diffuse,
         .specular = d3d12_world_image(VKPT_IMG_FFX_SPECULAR),
+        // pt_ffx_split (main.c's UBO value): direct signals of their own
+        .direct_diffuse = d3d12_world_image(VKPT_IMG_FFX_DIRECT_DIFFUSE),
+        .direct_specular = d3d12_world_image(VKPT_IMG_FFX_DIRECT_SPECULAR),
+        .split = ubo->pt_ffx_split != 0.f,
         .jitter = { -ubo->sub_pixel_jitter[0], -ubo->sub_pixel_jitter[1] },
         // ffx_rr_prepare.comp writes 1e30 for the sky, so it passes through
         .depth_min = 0.f,

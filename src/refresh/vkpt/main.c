@@ -7564,6 +7564,10 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 	// (get_rng) is the hashed generator written for DLSS-RR's same rule.
 	if (ref_mode->rr_denoiser && FFXDenoiserActive())
 		ubo->pt_rr_white_noise = 1.f;
+	// indirect_lighting.rgen keeps indirect specular apart only for the FFX denoiser:
+	// everything else (A-SVGF, DLSS-RR) reads the sum in PT_COLOR_SPEC
+	if (!(ref_mode->rr_denoiser && FFXDenoiserActive()))
+		ubo->pt_ffx_split = 0.f;
 
 	qboolean dlss_enabled = DLSSEnabled();
 
