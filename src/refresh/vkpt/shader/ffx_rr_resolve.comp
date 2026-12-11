@@ -58,6 +58,13 @@ main()
 	const float range = 1.0 / ffx_input_scale();   // ffx_rr_prepare.comp's factor
 	diffuse *= range;
 	specular *= range / ffx_spec_gain();   // and its specular gain
+	// pt_ffx_direct_spec_bypass: the direct specular kept out of the denoiser (prepare's
+	// pre-filter history, this frame's, demodulated and before the input scale)
+	if (global_ubo.pt_ffx_direct_spec_bypass != 0 && global_ubo.pt_ffx_split != 0 && push.field == 0u) {
+		const bool odd = (global_ubo.current_frame_idx & 1) != 0;
+		vec3 direct = (odd ? imageLoad(IMG_FFX_SPEC_HIST1, out_pos) : imageLoad(IMG_FFX_SPEC_HIST0, out_pos)).rgb;
+		specular += max(direct, vec3(0));   // already in flt_scale_spec units, as prepare made it
+	}
 
 	diffuse  *= STORAGE_SCALE_HF / max(global_ubo.flt_scale_hf, 1e-6);
 	specular *= spec_scale * STORAGE_SCALE_SPEC / max(global_ubo.flt_scale_spec, 1e-6);

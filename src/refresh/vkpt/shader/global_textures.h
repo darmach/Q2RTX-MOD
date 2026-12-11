@@ -133,6 +133,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	IMG_DO(FFX_DIRECT_SPECULAR,       85, R16G16B16A16_SFLOAT, rgba16f, IMG_WIDTH,           IMG_HEIGHT     ) \
 	IMG_DO(FFX_ACCUM_DIFFUSE,         86, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH,           IMG_HEIGHT     ) \
 	IMG_DO(FFX_ACCUM_SPECULAR,        87, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(FFX_SPEC_HIST0,            88, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(FFX_SPEC_HIST1,            89, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH,           IMG_HEIGHT     ) \
 
 
 /* PT_PRIMARY_DIST: THE DISTANCE TO THE FIRST HIT, KEPT WHERE reflect_refract CANNOT
@@ -215,8 +217,10 @@ with this program; if not, write to the Free Software Foundation, Inc.,
    PT_COLOR_SPEC_INDIRECT: the first bounce's specular, RGBE like PT_COLOR_SPEC, which
    then holds the direct specular alone (indirect_lighting.rgen, pt_ffx_split).
    FFX_ACCUM_*: pt_ffx_accum_debug's running average of what the denoiser is handed
-   (ffx_rr_resolve.comp), rgb the mean, a the frame count. */
-#define NUM_IMAGES_BASE     88
+   (ffx_rr_resolve.comp), rgb the mean, a the frame count.
+   FFX_SPEC_HIST0/1: pt_ffx_spec_prefilter's history of the direct specular, ping-ponged
+   by frame parity (ffx_rr_prepare.comp), rgb the demodulated signal, a the frame count. */
+#define NUM_IMAGES_BASE     90
 
 #define LIST_IMAGES_A_B \
 	IMG_DO(PT_VISBUF_PRIM_A,          NUM_IMAGES_BASE + 0,  R32G32_UINT,         rg32ui,  IMG_WIDTH_MGPU,      IMG_HEIGHT     ) \
