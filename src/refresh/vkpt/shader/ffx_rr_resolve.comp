@@ -55,7 +55,7 @@ main()
 	vec3 albedo, base_reflectivity;
 	get_reflectivity(base_color, metallic, albedo, base_reflectivity);
 	vec3 spec_scale = ffx_specular_albedo(ipos, base_reflectivity);
-	const float range = 1.0 / max(global_ubo.pt_ffx_scale, 1e-6);   // ffx_rr_prepare.comp's factor
+	const float range = 1.0 / ffx_input_scale();   // ffx_rr_prepare.comp's factor
 	diffuse *= range;
 	specular *= range;
 

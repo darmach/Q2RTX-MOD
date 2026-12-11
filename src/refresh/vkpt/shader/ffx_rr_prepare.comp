@@ -141,12 +141,13 @@ main()
 	hit_diffuse *= hit_units;
 	hit_specular *= hit_units;
 
-	// pt_ffx_scale: a diagnostic range factor, undone in ffx_rr_resolve.comp
-	imageStore(IMG_FFX_DIFFUSE, out_pos, vec4(diffuse * global_ubo.pt_ffx_scale, hit_diffuse));
-	imageStore(IMG_FFX_SPECULAR, out_pos, vec4(specular * global_ubo.pt_ffx_scale, hit_specular));
+	// the input scale (ffx_rr_common.glsl: pre-exposure and pt_ffx_scale), undone in ffx_rr_resolve.comp
+	const float input_scale = ffx_input_scale();
+	imageStore(IMG_FFX_DIFFUSE, out_pos, vec4(diffuse * input_scale, hit_diffuse));
+	imageStore(IMG_FFX_SPECULAR, out_pos, vec4(specular * input_scale, hit_specular));
 	if (split) {
-		imageStore(IMG_FFX_DIRECT_DIFFUSE, out_pos, vec4(direct_diffuse * global_ubo.pt_ffx_scale, 0));
-		imageStore(IMG_FFX_DIRECT_SPECULAR, out_pos, vec4(direct_specular * global_ubo.pt_ffx_scale, 0));
+		imageStore(IMG_FFX_DIRECT_DIFFUSE, out_pos, vec4(direct_diffuse * input_scale, 0));
+		imageStore(IMG_FFX_DIRECT_SPECULAR, out_pos, vec4(direct_specular * input_scale, 0));
 	}
 	// pt_ffx_depth_sign: -1 hands over GL view-space z (negative in front), as the matrices
 	// pt_ffx_unit_scale: world units handed over (0.0254 = metres, as AMD's sample); the sky's

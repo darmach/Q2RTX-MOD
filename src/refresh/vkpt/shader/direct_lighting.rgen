@@ -1121,31 +1121,44 @@ direct_lighting(ivec2 ipos, bool is_odd_checkerboard, out vec3 high_freq, out ve
 	vec3 primary_albedo, primary_base_reflectivity;
 	get_reflectivity(primary_base_color.rgb, primary_metallic, primary_albedo, primary_base_reflectivity);
 
-	vec3 direct_diffuse, direct_specular;
-	get_direct_illumination(
-		position, 
-		normal, 
-		geo_normal, 
-		cluster_idx, 
-		material_id, 
-		shadow_cull_mask, 
-		view_direction.xyz, 
-		primary_albedo,
-		primary_base_reflectivity,
-		primary_specular_factor,
-		primary_roughness, 
-		primary_medium, 
-		spec_enable_caustics != 0, 
-		direct_specular_weight, 
-		global_ubo.pt_direct_polygon_lights > 0,
-		global_ubo.pt_direct_dyn_lights > 0,
-		is_gradient,
-		0,
-		direct_diffuse,
-		direct_specular);
+	// pt_direct_samples: the light sampled that many times and averaged - a less spiky
+	// signal for a denoiser that under-weights rare bright samples (FSR Ray Regeneration,
+	// 2026-12-11), at that many times the shadow rays. Each sample after the first draws
+	// from a re-hashed seed, so its random numbers are independent of the others.
+	const uint seed0 = rng_seed;
+	const int num_samples = clamp(int(global_ubo.pt_direct_samples), 1, 16);
+	for(int s = 0; s < num_samples; s++)
+	{
+		if(s > 0)
+			rng_seed = pcg_hash(seed0 ^ (uint(s) * 0x85EBCA6Bu));
 
-	high_freq += direct_diffuse;
-	o_specular += direct_specular;
+		vec3 direct_diffuse, direct_specular;
+		get_direct_illumination(
+			position,
+			normal,
+			geo_normal,
+			cluster_idx,
+			material_id,
+			shadow_cull_mask,
+			view_direction.xyz,
+			primary_albedo,
+			primary_base_reflectivity,
+			primary_specular_factor,
+			primary_roughness,
+			primary_medium,
+			spec_enable_caustics != 0,
+			direct_specular_weight,
+			global_ubo.pt_direct_polygon_lights > 0,
+			global_ubo.pt_direct_dyn_lights > 0,
+			is_gradient && s == 0,
+			0,
+			direct_diffuse,
+			direct_specular);
+
+		high_freq += direct_diffuse / float(num_samples);
+		o_specular += direct_specular / float(num_samples);
+	}
+	rng_seed = seed0;
 	
 	// DLSS-RR guide buffers - all describing the post-reflect_refract surface.
 	// See the note in direct_lighting_restir() above.
