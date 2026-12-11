@@ -57,14 +57,14 @@ main()
 	vec3 spec_scale = ffx_specular_albedo(ipos, base_reflectivity);
 	const float range = 1.0 / ffx_input_scale();   // ffx_rr_prepare.comp's factor
 	diffuse *= range;
-	specular *= range;
+	specular *= range / ffx_spec_gain();   // and its specular gain
 
 	diffuse  *= STORAGE_SCALE_HF / max(global_ubo.flt_scale_hf, 1e-6);
 	specular *= spec_scale * STORAGE_SCALE_SPEC / max(global_ubo.flt_scale_spec, 1e-6);
 
 	// pt_ffx_accum_debug: the denoiser did not run (frontend.c), so these are its inputs;
 	// show their running average - the true mean of what it is handed, at float precision
-	if (global_ubo.pt_ffx_accum_debug != 0) {
+	if (global_ubo.pt_ffx_accum_debug == 1) {
 		vec4 ad = imageLoad(IMG_FFX_ACCUM_DIFFUSE, ipos);
 		vec4 as = imageLoad(IMG_FFX_ACCUM_SPECULAR, ipos);
 		float n = ad.a;
@@ -74,7 +74,7 @@ main()
 		imageStore(IMG_FFX_ACCUM_SPECULAR, ipos, as);
 		diffuse = ad.rgb;
 		specular = as.rgb;
-	} else {
+	} else if (global_ubo.pt_ffx_accum_debug == 0) {   // 2: ffx_rr_prepare.comp's
 		imageStore(IMG_FFX_ACCUM_DIFFUSE, ipos, vec4(0));
 		imageStore(IMG_FFX_ACCUM_SPECULAR, ipos, vec4(0));
 	}

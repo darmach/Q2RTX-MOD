@@ -816,8 +816,9 @@ bool d3d12_frontend_ffx_denoise_record(void *ctx, ID3D12GraphicsCommandList4 *cm
 
     // pt_ffx_bypass 1: no denoiser, the signals straight through prepare and resolve (a
     // check that the round trip loses nothing)
-    // pt_ffx_accum_debug: the same, and ffx_rr_resolve.comp averages the inputs over frames
-    if (Cvar_VariableInteger("pt_ffx_bypass") || ubo->pt_ffx_accum_debug != 0.f)
+    // pt_ffx_accum_debug 1: the same, and ffx_rr_resolve.comp averages the inputs over frames
+    // (2 averages them in ffx_rr_prepare.comp and DOES denoise the average)
+    if (Cvar_VariableInteger("pt_ffx_bypass") || ubo->pt_ffx_accum_debug == 1.f)
         return true;
     const bool ok = d3d12_ffx_rr_dispatch((ID3D12GraphicsCommandList *)cmd, &in, d3d12_wait_idle);
     const char *messages = d3d12_ffx_rr_take_messages();

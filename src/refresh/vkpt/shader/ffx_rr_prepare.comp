@@ -141,13 +141,28 @@ main()
 	hit_diffuse *= hit_units;
 	hit_specular *= hit_units;
 
+	// pt_ffx_accum_debug 2: the denoiser is handed the running average of its inputs - a
+	// converged, noise-free signal - to tell what it does to noise from what it does to a
+	// clean image. Needs pt_ffx_split 0 (two signals, the two average images).
+	if (global_ubo.pt_ffx_accum_debug == 2 && !split) {
+		vec4 ad = imageLoad(IMG_FFX_ACCUM_DIFFUSE, ipos);
+		vec4 as = imageLoad(IMG_FFX_ACCUM_SPECULAR, ipos);
+		float n = ad.a;
+		ad = vec4((ad.rgb * n + diffuse) / (n + 1.0), n + 1.0);
+		as = vec4((as.rgb * n + specular) / (n + 1.0), n + 1.0);
+		imageStore(IMG_FFX_ACCUM_DIFFUSE, ipos, ad);
+		imageStore(IMG_FFX_ACCUM_SPECULAR, ipos, as);
+		diffuse = ad.rgb;
+		specular = as.rgb;
+	}
+
 	// the input scale (ffx_rr_common.glsl: pre-exposure and pt_ffx_scale), undone in ffx_rr_resolve.comp
 	const float input_scale = ffx_input_scale();
 	imageStore(IMG_FFX_DIFFUSE, out_pos, vec4(diffuse * input_scale, hit_diffuse));
-	imageStore(IMG_FFX_SPECULAR, out_pos, vec4(specular * input_scale, hit_specular));
+	imageStore(IMG_FFX_SPECULAR, out_pos, vec4(specular * input_scale * ffx_spec_gain(), hit_specular));
 	if (split) {
 		imageStore(IMG_FFX_DIRECT_DIFFUSE, out_pos, vec4(direct_diffuse * input_scale, 0));
-		imageStore(IMG_FFX_DIRECT_SPECULAR, out_pos, vec4(direct_specular * input_scale, 0));
+		imageStore(IMG_FFX_DIRECT_SPECULAR, out_pos, vec4(direct_specular * input_scale * ffx_spec_gain(), 0));
 	}
 	// pt_ffx_depth_sign: -1 hands over GL view-space z (negative in front), as the matrices
 	// pt_ffx_unit_scale: world units handed over (0.0254 = metres, as AMD's sample); the sky's
@@ -157,7 +172,10 @@ main()
 	imageStore(IMG_FFX_LINEAR_DEPTH, out_pos, vec4(view_z * zsign * units));
 	imageStore(IMG_FFX_MOTION, out_pos, vec4(motion.xy, motion.z * cos_axis * zsign * units, 0));
 	// material type 0 everywhere, as the guide says to start (5.4)
-	imageStore(IMG_FFX_NORMAL, out_pos, vec4(normal_to_octahedron_uv(normal), metal_rough.y, 0));
+	// pt_ffx_metal_material 1: metals are type 1 (of 0..3, stored as a fraction of 3)
+	const float material = (global_ubo.pt_ffx_metal_material != 0 && metal_rough.x > 0.5) ? 1.0 / 3.0 : 0.0;
+	imageStore(IMG_FFX_NORMAL, out_pos, vec4(normal_to_octahedron_uv(normal),
+		max(metal_rough.y, global_ubo.pt_ffx_min_roughness), material));
 	imageStore(IMG_FFX_DIFFUSE_ALBEDO, out_pos, vec4(sqrt(clamp(albedo, vec3(0), vec3(1))), 1));
 	imageStore(IMG_FFX_SPECULAR_ALBEDO, out_pos, vec4(sqrt(min(spec_scale, vec3(1))), 1));
 }

@@ -28,6 +28,12 @@ float ffx_input_scale()
 	return s;
 }
 
+// pt_ffx_spec_boost: the specular signals' own gain on top of ffx_input_scale
+float ffx_spec_gain()
+{
+	return max(global_ubo.pt_ffx_spec_boost, 1e-6);
+}
+
 vec3 ffx_specular_albedo(ivec2 ipos, vec3 base_reflectivity)
 {
 	vec3 f0 = max(vec3(0.01), base_reflectivity);
