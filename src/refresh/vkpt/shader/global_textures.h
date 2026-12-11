@@ -131,6 +131,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	IMG_DO(PT_COLOR_SPEC_INDIRECT,    83, R32_UINT,            r32ui,   IMG_WIDTH_MGPU,      IMG_HEIGHT     ) \
 	IMG_DO(FFX_DIRECT_DIFFUSE,        84, R16G16B16A16_SFLOAT, rgba16f, IMG_WIDTH,           IMG_HEIGHT     ) \
 	IMG_DO(FFX_DIRECT_SPECULAR,       85, R16G16B16A16_SFLOAT, rgba16f, IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(FFX_ACCUM_DIFFUSE,         86, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(FFX_ACCUM_SPECULAR,        87, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH,           IMG_HEIGHT     ) \
 
 
 /* PT_PRIMARY_DIST: THE DISTANCE TO THE FIRST HIT, KEPT WHERE reflect_refract CANNOT
@@ -211,8 +213,10 @@ with this program; if not, write to the Free Software Foundation, Inc.,
    (SCREEN_IMG_GROUP_FFX). Under pt_ffx_split FFX_DIFFUSE / FFX_SPECULAR are the
    INDIRECT signals and FFX_DIRECT_DIFFUSE / FFX_DIRECT_SPECULAR the direct ones.
    PT_COLOR_SPEC_INDIRECT: the first bounce's specular, RGBE like PT_COLOR_SPEC, which
-   then holds the direct specular alone (indirect_lighting.rgen, pt_ffx_split). */
-#define NUM_IMAGES_BASE     86
+   then holds the direct specular alone (indirect_lighting.rgen, pt_ffx_split).
+   FFX_ACCUM_*: pt_ffx_accum_debug's running average of what the denoiser is handed
+   (ffx_rr_resolve.comp), rgb the mean, a the frame count. */
+#define NUM_IMAGES_BASE     88
 
 #define LIST_IMAGES_A_B \
 	IMG_DO(PT_VISBUF_PRIM_A,          NUM_IMAGES_BASE + 0,  R32G32_UINT,         rg32ui,  IMG_WIDTH_MGPU,      IMG_HEIGHT     ) \

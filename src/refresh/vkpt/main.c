@@ -7562,7 +7562,12 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 	// texture repeats every BLUE_NOISE_RES pixels and its layers in a fixed order, the
 	// correlation it says it cannot take apart from the signal. pt_rr_white_noise
 	// (get_rng) is the hashed generator written for DLSS-RR's same rule.
-	if (ref_mode->rr_denoiser && FFXDenoiserActive())
+	// pt_ffx_force_white_noise 0: leave pt_rr_white_noise as set (blue noise by default), for
+	// checking the hashed generator against the blue-noise one (pt_ffx_accum_debug)
+	static cvar_t *ffx_force_white_noise;
+	if (!ffx_force_white_noise)
+		ffx_force_white_noise = Cvar_Get("pt_ffx_force_white_noise", "1", 0);
+	if (ref_mode->rr_denoiser && FFXDenoiserActive() && ffx_force_white_noise->integer)
 		ubo->pt_rr_white_noise = 1.f;
 	// indirect_lighting.rgen keeps indirect specular apart only for the FFX denoiser:
 	// everything else (A-SVGF, DLSS-RR) reads the sum in PT_COLOR_SPEC
