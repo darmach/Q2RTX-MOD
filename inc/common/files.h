@@ -178,6 +178,7 @@ void    **FS_Doom3ListFiles(int game, const char *dir, const char *ext, int *cou
 // name (MAX_QPATH): the name itself when it fits, else "<game>/~<hash>.<ext>",
 // which opens the long one. Returns the length written.
 size_t  FS_Doom3ShortName(const char *name, char *out, size_t size);
+int     FS_Doom3PickImage(const char *name, const char *const *exts, int count);
 
 size_t FS_NormalizePathBuffer(char *out, const char *in, size_t size);
 #define FS_NormalizePath(path)  FS_NormalizePathBuffer(path, path, SIZE_MAX)

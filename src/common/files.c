@@ -1893,6 +1893,53 @@ static bool doom3_open_file_read(file_t *file, const char *normalized, size_t na
     return true;
 }
 
+/*
+FS_Doom3PickImage: which of (exts) a Doom 3 image "<game>/<path>" (no extension) is to
+be read as - the one in the highest-priority pak or folder holding it with any of them,
+(exts)' order within one. A texture pack (D3HDP and the like) ships textures/foo.jpg in
+a pak after pak000's textures/foo.tga, and means the .jpg; asking for each extension in
+turn across all paks finds the .tga first instead. -1: none, or not a Doom 3 name.
+*/
+int FS_Doom3PickImage(const char *name, const char *const *exts, int count)
+{
+    char        rel[MAX_OSPATH], fullpath[MAX_OSPATH];
+    const char  *rest;
+    size_t      len = strlen(name);
+    int         game = doom3_prefix(name, len, &rest);
+
+    if (!game)
+        return -1;
+
+    const searchpath_t *lists[2] = { game == 2 ? fs_d3xp_paths : NULL, fs_doom3_paths };
+    for (int l = 0; l < 2; l++) {
+        for (const searchpath_t *search = lists[l]; search; search = search->next) {
+            for (int i = 0; i < count; i++) {
+                size_t n = Q_concat(rel, sizeof(rel), rest, exts[i]);
+                if (n >= sizeof(rel))
+                    return -1;
+                FS_NormalizePath(rel);
+                n = strlen(rel);
+                if (search->pack) {
+                    pack_t *pak = search->pack;
+                    if (n >= D3_MAX_NAME)
+                        continue;
+                    unsigned hash = FS_HashPath(rel, 0);
+                    for (packfile_t *entry = pak->file_hash[hash & (pak->hash_size - 1)]; entry; entry = entry->hash_next)
+                        if (entry->namelen == n && !FS_pathcmp(pak->names + entry->nameofs, rel))
+                            return i;
+                } else {
+                    Q_STATBUF st;
+                    if (Q_concat(fullpath, sizeof(fullpath), search->filename, "/", rel) >= sizeof(fullpath))
+                        continue;
+                    if (os_stat(fullpath, &st) == 0 && !Q_ISDIR(st.st_mode))
+                        return i;
+                }
+            }
+        }
+    }
+    return -1;
+}
+
 static int64_t open_file_read(file_t *file, const char *normalized, size_t namelen)
 {
     size_t  skip;

@@ -2000,6 +2000,27 @@ static void r_texture_formats_changed(cvar_t *self)
     }
 }
 
+/* A Doom 3 image ("doom3/..." or "d3xp/...") in a texture pack: D3HDP and the like ship
+   textures/foo.jpg in a pak after the game's pak000 textures/foo.tga, and mean the .jpg -
+   in Doom 3 the highest-priority pak holding the name wins whatever its format. Trying
+   .tga across every pak first, as the classic lookup does, finds the game's own. So:
+   the format the highest-priority pak has it in (FS_Doom3PickImage), or IM_MAX for
+   "no preference" - not a Doom 3 name, or the original extension already wins. */
+static imageformat_t d3_pack_format(const image_t *image, imageformat_t fmt)
+{
+    static const char *const exts[] = { ".tga", ".jpg", ".png" };
+    static const imageformat_t fmts[] = { IM_TGA, IM_JPG, IM_PNG };
+    char base[MAX_QPATH];
+
+    if (image->baselen >= sizeof(base) ||
+        (Q_strncasecmp(image->name, "doom3/", 6) && Q_strncasecmp(image->name, "d3xp/", 5)))
+        return IM_MAX;
+    memcpy(base, image->name, image->baselen);
+    base[image->baselen] = 0;
+    int i = FS_Doom3PickImage(base, exts, q_countof(exts));
+    return i < 0 || fmts[i] == fmt ? IM_MAX : fmts[i];
+}
+
 int
 load_img(const char *name, image_t *image)
 {
@@ -2172,12 +2193,23 @@ static int try_load_image_candidate(image_t *image, const char *orig_name, size_
     }
     else
     {
-        // first try with original extension
-        ret = _try_image_format(fmt, image, try_location, pic_p);
-        if (ret == Q_ERR(ENOENT) && !(flags & IF_EXACT))
-        {
-            // retry with remaining extensions
-            ret = try_other_formats(fmt, image, try_location, pic_p);
+        // a Doom 3 texture pack's format first (d3_pack_format), then as before
+        imageformat_t pack = (flags & IF_EXACT) ? IM_MAX : d3_pack_format(image, fmt);
+        ret = Q_ERR(ENOENT);
+        if (pack != IM_MAX) {
+            // keeps the name's new extension when found, as try_other_formats does
+            ret = try_image_format(pack, image, try_location, pic_p);
+            if (ret == Q_ERR(ENOENT))
+                memcpy(image->name + image->baselen + 1, img_loaders[fmt].ext, 4);
+        }
+        if (ret == Q_ERR(ENOENT)) {
+            // first try with original extension
+            ret = _try_image_format(fmt, image, try_location, pic_p);
+            if (ret == Q_ERR(ENOENT) && !(flags & IF_EXACT))
+            {
+                // retry with remaining extensions
+                ret = try_other_formats(fmt, image, try_location, pic_p);
+            }
         }
     }
 
@@ -2279,7 +2311,17 @@ static bool d3pic_load(const char *game, const char *path, d3pic_t *out)
         return d3pic_solid(out, 255, 255, 255, 255);    // _white, _default...
     }
 
-    for (int i = 0; i < q_countof(exts); i++) {
+    // a texture pack's .jpg in a later pak over the game's .tga: try the extension the
+    // highest-priority pak has first (FS_Doom3PickImage), then the rest in Doom 3's order
+    char base[MAX_OSPATH];
+    if (Q_concat(base, sizeof(base), game, "/", path) >= sizeof(base))
+        return false;
+    int first = FS_Doom3PickImage(base, exts, q_countof(exts));
+
+    for (int k = -1; k < (int)q_countof(exts); k++) {
+        int i = k < 0 ? first : k;
+        if (i < 0 || (k >= 0 && k == first))
+            continue;
         char name[MAX_OSPATH];
         void *data = NULL;
         int w, h, c;
