@@ -352,6 +352,26 @@ begin video_reconstruction
     title "Reconstruction"
     pairs --status "(flt_taa)" "anti-aliasing" flt_taa "none" 0 "temporal AA" 1 "temporal upscaling" 2
     toggle --status "the path tracer's own denoiser (A-SVGF). Off shows the raw noisy samples - useful for comparing, or under DLSS Ray-Reconstruction, which denoises by itself and switches this off when turned on (flt_enable)" "denoiser" flt_enable
+    // AMD (Direct3D 12 renderer only): FSR upscaling in DLSS SR's place where NGX is
+    // missing, and FSR Ray Regeneration. pt_fsr_available / pt_ffx_available are set
+    // in DLSS.c (FSRUpscalerSetAvailable, FFXDenoiserSetAvailable).
+    ifeq pt_fsr_available 1
+    blank
+    pairs --status "AMD FSR 4 upscaling. Renders at a lower resolution and FSR rebuilds the full one; native AA renders at full resolution and uses FSR only to anti-alias. Off uses the renderer's own temporal AA (pt_dlss)" \
+        "AMD FSR upscaling" pt_dlss off 0 "native AA" 4 quality 3 balanced 2 performance 1 "ultra performance" -1
+    ifneq pt_dlss 0
+    range -f "%.0f%%" --status "render resolution as a percentage of the screen's, overriding the mode above. 75% at 1440p renders 1080p. 0% follows the mode (quality 66%, balanced 59%, performance 50%). Dynamic resolution, if on, works between its own limits instead (pt_dlss_scale)" \
+        "render scale" pt_dlss_scale 0 100 5
+    toggle --status "on: AMD FSR does the upscaling. off: the renderer's own temporal upscaler at the same resolution, for comparing (pt_fsr)" "use FSR" pt_fsr
+    range -f "%.2f" --status "FSR's sharpening after upscaling. 0 is none (pt_fsr_sharpness)" "FSR sharpness" pt_fsr_sharpness 0 1 0.05
+    endif
+    endif
+    ifeq pt_ffx_available 1
+    blank
+    pairs --status "AMD FSR Ray Regeneration: AMD's AI denoiser in place of the path tracer's own. Takes effect when the renderer restarts - use the row below (pt_ffx_denoiser)" \
+        "FSR Ray Regeneration" pt_ffx_denoiser off 0 on 1
+    action --status "restarts the renderer so a Ray Regeneration change takes effect. Takes a few seconds" "apply (restart renderer)" vid_restart
+    endif
     // Every DLSS control only where it can run: its DLL (not shipped - players
     // supply nvngx_dlss/_dlssd/_dlssg.dll) beside q2rtx.exe on an NVIDIA GPU that
     // can run it. DLSSPublishAvailability sets the pt_dlss*_available cvars.

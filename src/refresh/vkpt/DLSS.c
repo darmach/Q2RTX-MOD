@@ -96,6 +96,8 @@ void FFXDenoiserSetAvailable(qboolean available)
 {
     ffx_denoiser_available = available;
     ffx_denoiser_latched = available && cvar_pt_ffx_denoiser && cvar_pt_ffx_denoiser->integer != 0;
+    // for the menu (q2rtx.menu video_reconstruction): show the control only where it runs
+    Cvar_FullSet("pt_ffx_available", available ? "1" : "0", CVAR_ROM, FROM_CODE);
 }
 
 /* AMD FSR UPSCALING (the D3D12 renderer: d3d12/ffx_rr.cpp's d3d12_ffx_upscale_*). Where NGX
@@ -110,6 +112,8 @@ static qboolean fsr_upscaler_available;
 void FSRUpscalerSetAvailable(qboolean available)
 {
     fsr_upscaler_available = available;
+    // for the menu: FSR takes DLSS SR's place only where NGX is missing
+    Cvar_FullSet("pt_fsr_available", available && !qvk.supports_ngx ? "1" : "0", CVAR_ROM, FROM_CODE);
 }
 
 qboolean FSRUpscalerActive(void)
@@ -160,6 +164,8 @@ void InitDLSSCvars()
 
     // FSR in DLSS Super Resolution's place where NGX is missing (FSRUpscalerActive above)
     cvar_pt_fsr = Cvar_Get("pt_fsr", "1", CVAR_ARCHIVE);
+    // read by d3d12/frontend.c's FSR dispatch; registered here too so the menu has it from startup
+    Cvar_Get("pt_fsr_sharpness", "0", CVAR_ARCHIVE);
     // the render scale under DLSS / FSR in percent, 0 = the pt_dlss mode's (DLSSModeSelected)
     cvar_pt_dlss_scale = Cvar_Get("pt_dlss_scale", "0", CVAR_ARCHIVE);
     cvar_pt_dlss_scale->changed = DlssScaleChanged;
